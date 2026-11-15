@@ -1,0 +1,42 @@
+# Dev stack. Run from repo root: docker compose -f infra/docker-compose.yml --env-file .env up --build
+services:
+  mongo:
+    image: mongo:7
+    # Transactions need a replica set, even with one node.
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    ports: ["27017:27017"]
+    volumes: ["mongo-data:/data/db"]
+    healthcheck:
+      # Initiates the replica set on first run, then reports healthy once it has a primary.
+      test: >
+        mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}).ok }"
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 5s
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: { context: .., dockerfile: infra/api.Dockerfile }
+    ports: ["4000:4000"]
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      # Inside Compose the host is "mongo"/"redis", not localhost.
+      MONGO_URI: mongodb://mongo:27017/ticketing?replicaSet=rs0
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+    depends_on:
+      mongo: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+volumes:
+  mongo-data:

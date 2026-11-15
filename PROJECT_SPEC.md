@@ -1,0 +1,191 @@
+# Project spec: FS008 Event Ticketing & Seat Planner (MERN)
+
+You are helping me build a portfolio project for software engineering placements. I know the MERN stack well. I am new to Redis, BullMQ, Docker and CI/CD. I must be able to explain every design decision in an interview, so explain the reasoning behind non-obvious code as you write it.
+
+## How we work
+
+- Build in the phases below, **one phase at a time**. At the end of each phase: run the tests, show me what was built, list anything I should understand or try by hand, then **stop and wait for my go-ahead**.
+- Before writing code for a phase, give me a short plan (files to create or change, approach) and wait for my OK.
+- Keep `main` runnable at all times. Make small commits with clear messages after each working step.
+- Write tests alongside features, not at the end. The concurrency tests in Phase 4 are the most important tests in the project.
+- Never commit secrets. Every config value comes from environment variables, documented in `.env.example`.
+- Prefer simple, readable code over clever code. No unnecessary libraries.
+- If something in this spec is wrong or risky, tell me before you build it.
+
+## What we are building
+
+A real-time ticketing platform. Organizers publish events with seat maps. Buyers pick exact seats, hold them for 5 minutes, pay in test mode, and receive QR tickets. Staff scan tickets at the gate. The core engineering problem: **many users trying to book the same seat at the same moment, and exactly one of them wins. Zero double bookings, ever.**
+
+### MVP features
+
+- **Organizer:** create and edit events, define sections (price tiers), generate a seat map from rows and columns per section, publish, view analytics (sales over time, occupancy, revenue per tier).
+- **Buyer:** browse events, view a live seat map, select up to 6 seats, hold them for 5 minutes with a visible countdown, pay with Razorpay test mode, see QR tickets on a "My tickets" page and by email.
+- **Real time:** everyone viewing an event sees seats change between available, held and sold within a second.
+- **Staff:** a phone-friendly scanner page that validates each ticket exactly once.
+
+### Stretch (only after the MVP is deployed)
+
+Waitlist, drag-and-drop seat editor, refunds UI, ticket transfer, dynamic pricing, Cloudflare Turnstile on the hold button.
+
+## Tech stack
+
+| Layer                 | Choice                                                                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Language              | JavaScript everywhere (ES modules, Node 20). No TypeScript; use JSDoc comments where a type helps readability                                           |
+| Frontend              | React + Vite, React Router, TanStack Query (server state), Zustand (selected seats), Tailwind CSS                                                       |
+| Seat map              | Plain SVG, one element per seat, `React.memo` per seat                                                                                                  |
+| API                   | Node 20 + Express, Zod validation, Socket.io                                                                                                            |
+| Database              | MongoDB 7 with Mongoose. **Must run as a replica set** (needed for transactions). Locally: single-node replica set in Docker. Production: MongoDB Atlas |
+| Cache, locks, pub/sub | Redis via `ioredis`                                                                                                                                     |
+| Background jobs       | BullMQ                                                                                                                                                  |
+| Realtime scaling      | `@socket.io/redis-adapter`                                                                                                                              |
+| Payments              | Razorpay test mode (hosted checkout + signed webhooks)                                                                                                  |
+| Tickets               | `qrcode` library, payload signed with HMAC-SHA256                                                                                                       |
+| Scanner               | `html5-qrcode`                                                                                                                                          |
+| Email                 | Nodemailer; Ethereal or Mailtrap in development                                                                                                         |
+| Auth                  | JWT access + rotating refresh tokens in httpOnly cookies, argon2 password hashing, roles: buyer, organizer, staff, admin                                |
+| Tests                 | Vitest, Supertest, `mongodb-memory-server` (`MongoMemoryReplSet`), a real Redis from Docker, Playwright, k6                                             |
+| Logging and metrics   | pino, `prom-client`, Sentry                                                                                                                             |
+| DevOps                | Docker, Docker Compose, GitHub Actions, Caddy                                                                                                           |
+
+## Repository layout (pnpm workspaces monorepo)
+
+```text
+ticketing/
+  apps/
+    web/                 React + Vite app
+      src/pages/  src/components/seatmap/  src/store/  src/api/  src/socket/
+    api/                 Express API + Socket.io
+      src/modules/       auth, events, seats, holds, orders, payments, tickets, scan, analytics
+                         (each module: routes, controller, service, model)
+      src/lib/           db.js, redis.js, hmac.js, lua/hold.lua, idempotency.js, logger.js
+      src/middleware/    auth, requireRole, rateLimit, validate, errorHandler
+      src/realtime/      socket server, broadcaster (batches updates)
+      src/scripts/       seed.js (creates a 2,000-seat demo event)
+    worker/              BullMQ workers: hold-expiry, email, ticket-generation
+  packages/
+    shared/              Zod schemas and constants shared by web, api, worker
+  infra/                 Dockerfiles, Caddyfile, docker-compose.yml, docker-compose.prod.yml
+  load-tests/            k6: hold-race.js, flash-sale.js, ws-fanout.js
+  e2e/                   Playwright tests
+  docs/                  architecture.md, decisions.md, load-test-results.md
+  .github/workflows/     ci.yml, deploy.yml
+  .env.example  README.md
+```
+
+Keep business rules in services so they can be tested without HTTP.
+
+## Data model (Mongoose)
+
+Store money as integer paise (`priceCents`), never floats. Use timestamps on every schema.
+
+| Collection      | Fields                                                                                                                  | Indexes and notes                                                                                                                                                         |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users`         | email, passwordHash, name, role                                                                                         | unique `email`                                                                                                                                                            |
+| `events`        | organizerId, title, description, venue, startsAt, salesOpenAt, salesCloseAt, status (`draft`, `published`, `cancelled`) | `{ status, startsAt }`                                                                                                                                                    |
+| `sections`      | eventId, name, priceCents, color                                                                                        | `{ eventId }`                                                                                                                                                             |
+| `seats`         | eventId, sectionId, rowLabel, seatNumber, x, y                                                                          | unique `{ eventId, rowLabel, seatNumber }`; `{ eventId }`                                                                                                                 |
+| `orders`        | userId, eventId, items: [{ seatId, priceCents }], totalCents, status, holdExpiresAt, idempotencyKey, providerOrderId    | status: `PENDING`, `PAYMENT_IN_PROGRESS`, `PAID`, `EXPIRED`, `CANCELLED`, `REFUNDED`. Unique `{ userId, idempotencyKey }`; `{ eventId, status }`; `{ userId, createdAt }` |
+| `tickets`       | orderId, eventId, seatId, userId, status (`VALID`, `USED`, `CANCELLED`), isLive, usedAt                                 | **Unique partial index** `{ eventId, seatId }` with `partialFilterExpression: { isLive: true }`. Set `isLive: false` on cancel or refund                                  |
+| `webhookEvents` | providerEventId, payload, processedAt                                                                                   | unique `providerEventId`                                                                                                                                                  |
+| `scanLogs`      | ticketId, staffId, result, scannedAt                                                                                    | `{ ticketId }`                                                                                                                                                            |
+
+Item prices are copied into the order at hold time, so later price edits do not affect open orders. Totals are always computed on the server.
+
+## Booking and concurrency design (the core of the project)
+
+A seat is protected by three layers. Each one covers a failure of the layer before it.
+
+1. **Redis hold (fast path).** `POST /events/:id/holds` sends all selected seats in one request. A Lua script runs atomically:
+   - for every seat, fail if `hold:{eventId}:{seatId}` exists or the seat is in the set `sold:{eventId}`;
+   - if any seat fails, set nothing and return the conflicting seat ids;
+   - otherwise `SET` every hold key to the order id with `EX 300`.
+2. **MongoDB order (durable record).** The same request creates an order with status `PENDING` and `holdExpiresAt`, and schedules a BullMQ delayed job for the expiry time. The job: if the order is still `PENDING`, mark it `EXPIRED`, delete each hold key **only if it still contains this order id** (compare-and-delete in Lua), and broadcast the release.
+3. **Unique partial index (final guard).** After a verified payment, create the tickets and set the order to `PAID` inside one Mongoose transaction (`session.withTransaction`). The unique index on live tickets makes a second sale of the same seat impossible even if Redis lost its data. After commit, add the seats to `sold:{eventId}`. On startup or cache loss, rebuild `sold:{eventId}` from live tickets.
+
+### Rules for the hard cases
+
+- **Checkout opened near expiry:** set the order to `PAYMENT_IN_PROGRESS`, extend the hold keys once by the payment window (for example 10 minutes), and make the expiry job skip orders in that status.
+- **Payment succeeds after the order expired:** try to re-acquire the seats with the Lua script and issue tickets. If they are taken, refund through the Razorpay test API and mark the order `REFUNDED`. Show the buyer why.
+- **Webhook delivered twice or concurrently:** insert into `webhookEvents` first. A duplicate-key error (code 11000) means it was already handled: return 200 and stop.
+- **Client retries a hold request:** the `Idempotency-Key` header returns the original order.
+- **Redis loses data mid-sale:** two buyers may both pay; the unique index rejects the second ticket transaction and the refund path runs. This must be covered by a test.
+- **One active hold per user per event**, maximum 6 seats per order.
+- Only a **verified webhook** marks an order `PAID`, never the browser's success callback.
+
+## API (`/api/v1`, Zod-validated, errors as `{ error: { code, message } }`)
+
+| Area      | Endpoint                                                                         | Role              | Purpose                                                                                                 |
+| --------- | -------------------------------------------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------- |
+| Auth      | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`; `GET /me` | public / any      | Session                                                                                                 |
+| Browse    | `GET /events?q=&page=`                                                           | public            | Published events, paginated                                                                             |
+| Browse    | `GET /events/:id`                                                                | public            | Detail with sections and prices                                                                         |
+| Browse    | `GET /events/:id/seats`                                                          | public            | Snapshot of every seat with status available / held / sold                                              |
+| Organizer | `POST /events`, `PATCH /events/:id`                                              | organizer (owner) | Create, edit                                                                                            |
+| Organizer | `POST /events/:id/seat-map`                                                      | organizer (owner) | Generate seats from `{ sections: [{ sectionId, rows, seatsPerRow }] }`                                  |
+| Organizer | `POST /events/:id/publish`                                                       | organizer (owner) | Open sales                                                                                              |
+| Organizer | `GET /events/:id/analytics`                                                      | organizer (owner) | Sales by day, occupancy, revenue per section                                                            |
+| Booking   | `POST /events/:id/holds`                                                         | buyer             | `{ seatIds }` + `Idempotency-Key`. 201 with order and `holdExpiresAt`, or 409 with conflicting seat ids |
+| Booking   | `DELETE /orders/:id/hold`                                                        | buyer (owner)     | Release                                                                                                 |
+| Booking   | `POST /orders/:id/checkout`                                                      | buyer (owner)     | Create Razorpay order, return checkout payload                                                          |
+| Booking   | `GET /orders/:id`                                                                | buyer (owner)     | Status (polled after payment)                                                                           |
+| Payments  | `POST /webhooks/razorpay`                                                        | provider          | Verify signature on the raw body, idempotent                                                            |
+| Tickets   | `GET /me/tickets`, `GET /tickets/:id/qr`                                         | buyer (owner)     | Own tickets only                                                                                        |
+| Gate      | `POST /scan`                                                                     | staff             | `{ payload }` → `VALID`, `ALREADY_USED`, `INVALID`, `WRONG_EVENT`                                       |
+| Ops       | `GET /healthz`, `GET /readyz`, `GET /metrics`                                    | internal          | Liveness, readiness (Mongo + Redis), Prometheus metrics                                                 |
+
+### WebSocket (Socket.io)
+
+- Client → server: `event:join`, `event:leave` with `{ eventId }`. One room per event.
+- Server → room: `seats:update` with `{ eventId, changes: [{ seatId, status }] }`, batched every 50–100 ms.
+- Server → owner only: `hold:expired` with `{ orderId }`.
+- Other users only ever see "held", never who holds a seat. Clients refetch the seat snapshot after every reconnect.
+
+## Frontend
+
+- **Pages:** Home/event list, Event detail with seat map, Login, Register, Checkout (countdown + pay), Order confirmation, My tickets, Organizer: My events, Create/edit event, Seat-map generator, Analytics; Staff: Scanner.
+- **Seat map:** SVG from seat `x`, `y`. Statuses: available, selected, held, sold, distinguished by colour **and** pattern or icon. Seat statuses in a normalized `Map<seatId, status>` so a socket update changes only the named seats. Zoom/pan with a `viewBox` transform. Keyboard selectable.
+- **Behaviour:** countdown from server `holdExpiresAt` corrected by a server-time offset; on 409, highlight and deselect the taken seats and keep the rest; disable pay while a request is in flight; loading skeletons, empty states and clear errors everywhere.
+
+## Security
+
+- argon2 hashes; httpOnly, Secure, SameSite cookies; CSRF protection on state-changing routes; rotating refresh tokens.
+- Ownership and role checks on every route (no IDOR).
+- QR payload = ticket id + HMAC-SHA256 signature with a server secret. Scan = verify signature, then `findOneAndUpdate({ _id, status: 'VALID' }, { $set: { status: 'USED', usedAt: now } })`; null means already used. Log every scan.
+- Redis sliding-window rate limits on login, holds and checkout, per user and per IP.
+- `helmet`, CORS allowlist, Zod on every input, no raw user input in queries (guard against NoSQL operator injection, for example strip keys starting with `$`).
+
+## Testing
+
+- **Unit:** seat generator, totals, HMAC sign/verify.
+- **Integration (Supertest + MongoMemoryReplSet + real Redis):**
+  - 100 parallel hold requests for the same seat → exactly 1 success, 99 conflicts.
+  - Hold expires → seat available again and broadcast sent.
+  - Same webhook sent 5 times concurrently → one set of tickets.
+  - Payment after expiry with seats taken → refund path.
+  - Redis flushed mid-flow → second ticket rejected by the unique index.
+  - Double scan → `VALID` then `ALREADY_USED`.
+  - User A cannot read user B's order or tickets.
+- **E2E (Playwright):** two browser contexts race for one seat; full purchase with test payment.
+- **Load (k6):** 5,000 virtual users holding random seats among 2,000 on one event (assert zero double holds and zero double tickets); flash-sale ramp recording p50/p95/p99 latency and error rate; WebSocket fan-out latency. Also run the naive Phase 3 version (git tag `naive-booking`) with the same script for a before/after comparison. Save results with machine details in `docs/load-test-results.md`. Never invent numbers.
+
+## Deployment
+
+- Multi-stage Dockerfiles (non-root) for `api`, `worker`, `web`.
+- `docker-compose.yml` (dev): Mongo as single-node replica set with an init/healthcheck, Redis, api, worker, web.
+- `docker-compose.prod.yml`: one VPS running Caddy (automatic HTTPS, serves the built frontend, load-balances **two api instances**), worker, Redis; MongoDB Atlas for the database.
+- GitHub Actions: on pull requests run lint, unit and integration tests; on merge to `main` build images, push to GitHub Container Registry, SSH to the server and `docker compose pull && docker compose up -d`.
+- Seed one public demo event so a recruiter can try the app in 30 seconds; reset it on a schedule.
+
+## Phases (stop after each one)
+
+1. **Foundations:** monorepo, ESLint/Prettier, Docker Compose (Mongo replica set + Redis), Express skeleton with health routes, auth with roles, shared Zod package, CI running lint + tests. _Done when:_ `docker compose up` works, login works per role, CI is green.
+2. **Events and seats:** organizer CRUD, sections, seat-map generator, publish, public list/detail/seat snapshot, seed script with a 2,000-seat event. _Done when:_ a published event returns all seats from `GET /events/:id/seats`.
+3. **Seat map UI + naive booking:** SVG seat map, selection, totals, simple order creation with no concurrency protection. Tag it `naive-booking`. _Done when:_ a buyer can create a PENDING order from the UI.
+4. **Holds and concurrency:** Lua hold + release scripts, TTL, BullMQ expiry, idempotency keys, unique partial index, rate limits, one-hold-per-user rule, all concurrency integration tests. _Done when:_ the 100-parallel-holds test passes in CI and expired holds free themselves.
+5. **Real time:** Socket.io rooms, Redis adapter, batched broadcasts, countdown, reconnect resync, private `hold:expired`. _Done when:_ two browsers see each other's holds in under a second with two api instances running.
+6. **Payments and tickets:** Razorpay test checkout, webhook signature + idempotency, PAID transaction, `sold` set, expiry-vs-payment rules with refunds, HMAC QR tickets, email, My tickets. _Done when:_ duplicate webhooks create one set of tickets and late payments re-acquire or refund.
+7. **Gate, analytics, anti-fraud:** scanner page + scan log, organizer analytics, purchase caps. _Done when:_ double scan gives `ALREADY_USED` and analytics totals match the data.
+8. **Harden and ship:** k6 tests and fixes, metrics, Sentry, production deploy with HTTPS, README (pitch, live link, GIF, architecture diagram, "how double booking is prevented", load-test table, run instructions, design decisions), `docs/decisions.md`. _Done when:_ the public URL works and a stranger can run the project from the README.
+
+Start with Phase 1: give me your plan for it, then wait for my OK.
