@@ -28,3 +28,18 @@ export async function clearDb() {
 }
 
 export const buildApp = (redis = { ping: async () => "PONG" }) => createApp({ env, redis });
+
+/** Creates a user directly in the DB and returns an Authorization header for them. */
+export async function userWithAuth(
+  role,
+  email = `${role}-${Math.random().toString(36).slice(2)}@example.com`,
+) {
+  const { User } = await import("../src/modules/auth/user.model.js");
+  const jwt = (await import("jsonwebtoken")).default;
+  const user = await User.create({ email, name: role, role, passwordHash: "unused" });
+  const token = jwt.sign({ role }, env.JWT_ACCESS_SECRET, {
+    subject: String(user._id),
+    expiresIn: "10m",
+  });
+  return { user, headers: { Authorization: `Bearer ${token}` } };
+}

@@ -16,6 +16,9 @@ export const csrfProtection =
   (skip = []) =>
   (req, _res, next) => {
     if (SAFE.has(req.method) || skip.includes(req.path)) return next();
+    // CSRF only exists because browsers attach cookies automatically. A request that carries no
+    // session cookie (e.g. an API client using a Bearer header) has nothing to forge.
+    if (!req.cookies?.access_token && !req.cookies?.refresh_token) return next();
     const cookie = req.cookies?.[CSRF_COOKIE];
     const header = req.get("x-csrf-token");
     if (!cookie || !header || cookie.length !== header.length) {

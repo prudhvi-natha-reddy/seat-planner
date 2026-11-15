@@ -11,3 +11,21 @@
 - **Constant-time login:** an unknown email still runs an argon2 verify against a dummy hash.
 - **`priceCents` holds the currency's minor unit** (paise for INR), always an integer.
 - **Node 22** instead of 20 (Node 20 is end-of-life).
+
+## Phase 2
+
+- **Row labels continue across sections** (A-J in section 1, K-T in section 2). The spec's unique index
+  `{ eventId, rowLabel, seatNumber }` would otherwise reject two sections that both start at row "A".
+- **No separate `{ eventId }` seat index.** The unique index starts with `eventId`, so it already serves
+  "all seats of an event"; a second index would only cost write speed.
+- **Non-owners get 404, not 403**, on owner-only routes so event ids cannot be probed (IDOR). Drafts are
+  invisible to the public for the same reason.
+- **Seat-map generation is one transaction** (delete old seats + insert new), so a failure never leaves a
+  half-built map. It is refused after publish because seats may be referenced by orders and tickets.
+- **Caps** (5,000 seats/event, 100x100 per section, page size 50) bound the work one request can trigger.
+- **Search input is regex-escaped** so user text is only ever a literal substring.
+- **Added `POST /events/:id/sections`** (missing from the spec; the seat-map endpoint needs section ids).
+- **CSRF only applies to requests that carry session cookies.** Bearer-header clients cannot be forged
+  cross-site, so they skip the check.
+- **`loadSeatStatuses` in `seats.service.js`** is the single place Redis holds (Phase 4) and sold seats
+  (Phase 6) will be merged into the snapshot.

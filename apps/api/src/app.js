@@ -5,6 +5,7 @@ import cookieParser from "cookie-parser";
 import mongoose from "mongoose";
 import { createAuthService } from "./modules/auth/auth.service.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
+import { createEventsRouter } from "./modules/events/events.routes.js";
 import { csrfProtection } from "./middleware/csrf.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
 
@@ -37,6 +38,7 @@ export function createApp({ env, redis }) {
   const api = express.Router();
   api.use(csrfProtection(["/auth/login", "/auth/register"]));
   api.use(createAuthRouter({ env, authService: createAuthService(env) }));
+  api.use(createEventsRouter({ env }));
   app.use("/api/v1", api);
 
   app.use(notFound);
