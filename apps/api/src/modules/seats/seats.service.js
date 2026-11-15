@@ -1,12 +1,13 @@
 import { Seat } from "./seat.model.js";
+import { ordersService } from "../orders/orders.service.js";
 
 /**
- * Phase 2: every seat is "available". This is the single place that will merge live state in later:
- * Redis hold keys -> "held" (Phase 4) and the sold set / live tickets -> "sold" (Phase 6).
+ * Single place where live state is merged into the snapshot. Phase 3: derived from Mongo orders.
+ * Phase 4 switches holds to Redis keys; Phase 6 derives "sold" from the sold set / live tickets.
  * @returns {Promise<Map<string, "held" | "sold">>} seatId -> non-available status
  */
-async function loadSeatStatuses(_eventId) {
-  return new Map();
+async function loadSeatStatuses(eventId) {
+  return ordersService.seatStatusesFor(eventId);
 }
 
 export async function getSeatSnapshot(eventId) {

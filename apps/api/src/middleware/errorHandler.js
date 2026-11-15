@@ -14,7 +14,9 @@ export function errorHandler(err, _req, res, _next) {
     });
   }
   if (err instanceof AppError) {
-    return res.status(err.status).json({ error: { code: err.code, message: err.message } });
+    return res
+      .status(err.status)
+      .json({ error: { code: err.code, message: err.message, ...(err.details ?? {}) } });
   }
   logger.error({ err }, "unhandled error");
   // Never leak internals to the client.

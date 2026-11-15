@@ -60,3 +60,27 @@ export const eventListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(20),
 });
+
+// ---- Orders (Phase 3) ----
+
+export const ORDER_STATUSES = [
+  "PENDING",
+  "PAYMENT_IN_PROGRESS",
+  "PAID",
+  "EXPIRED",
+  "CANCELLED",
+  "REFUNDED",
+];
+export const MAX_SEATS_PER_ORDER = 6;
+export const HOLD_TTL_SECONDS = 300;
+
+export const holdCreateSchema = z.object({
+  seatIds: z
+    .array(objectId)
+    .min(1)
+    .max(MAX_SEATS_PER_ORDER)
+    .refine((ids) => new Set(ids).size === ids.length, "Duplicate seatId"),
+});
+
+/** Server-side total: sum of integer minor units. Lives here so web and api share one definition. */
+export const sumCents = (items) => items.reduce((n, it) => n + it.priceCents, 0);
