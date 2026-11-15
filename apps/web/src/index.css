@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+@layer components {
+  .btn {
+    @apply rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-sm {
+    @apply rounded-md border border-gray-300 bg-white px-3 py-1 text-sm hover:bg-gray-50 disabled:opacity-50;
+  }
+  .input {
+    @apply rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none;
+  }
+  .seat:focus-visible > circle,
+  .seat:focus-visible > rect {
+    stroke: #000;
+    stroke-width: 3;
+  }
+}

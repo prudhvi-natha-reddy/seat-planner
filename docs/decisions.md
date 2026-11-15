@@ -29,3 +29,25 @@
   cross-site, so they skip the check.
 - **`loadSeatStatuses` in `seats.service.js`** is the single place Redis holds (Phase 4) and sold seats
   (Phase 6) will be merged into the snapshot.
+
+## Phase 3
+
+- **The naive hold is a deliberate bug.** `createNaiveHold` reads "is the seat taken?" and then writes the
+  order as two separate steps with no lock. A test fires 20 parallel requests for one seat and records
+  how many win (14/20 in the first run). This commit is tagged `naive-booking` so the k6 before/after
+  comparison in Phase 8 has a baseline. Phase 4 replaces it with the Redis Lua script + unique index.
+- **Prices are copied into the order** at hold time and the total is computed on the server from those
+  copies. The frontend total is display-only. A test edits the section price after the hold and checks
+  the order is unchanged.
+- **Vite proxies `/api` to the API** in development so the browser sees one origin: cookies are
+  first-party, CSRF works, and no CORS config is needed locally.
+- **One silent refresh per burst of 401s.** `client.js` deduplicates concurrent refresh calls because the
+  refresh token rotates: if five parallel requests each tried to refresh, four would replay a used token
+  and trip the theft detection from Phase 1.
+- **Seat status lives in `Map<seatId, status>`** and each `<Seat>` is `React.memo` with primitive props.
+  A Phase 5 socket update touching three seats re-renders three elements, not 2,000.
+- **Zoom/pan is a `viewBox` change**, not a transform on the seats, so panning never re-renders seats.
+- **Statuses use shape as well as colour** (circle / tick / diamond / cross) for colour-blind users, and
+  every seat is keyboard focusable with an `aria-label` naming row, number and status.
+- **`dev:memory` script** runs the API on `mongodb-memory-server` so the UI can be tried without Docker.
+  It stubs Redis, so it only serves Phases 1-3.

@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dev:memory": "node src/scripts/dev-memory.js",
+    "seed": "node src/scripts/seed.js"
   },
   "dependencies": {
     "@ticketing/shared": "workspace:*",

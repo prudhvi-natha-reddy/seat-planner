@@ -2,13 +2,24 @@
 
 Real-time MERN ticketing platform: exactly one buyer wins each seat. (Full README in Phase 8.)
 
-## Run locally
+## Quick start without Docker (Phases 1-3)
+
+```bash
+pnpm install
+pnpm dev:api:memory   # API on :4000 with an in-memory MongoDB replica set, demo event seeded
+pnpm dev:web          # Vite on :5173, proxies /api to the API
+```
+
+Open http://localhost:5173, register a buyer, open the demo event, pick seats, hold them.
+Demo organizer login: `organizer@demo.test` / `demo-password-123`.
+
+## Run with Docker
 
 ```bash
 cp .env.example .env        # then set JWT_ACCESS_SECRET
-pnpm install
 docker compose -f infra/docker-compose.yml --env-file .env up --build
-curl localhost:4000/readyz
+pnpm --filter @ticketing/api seed
+pnpm dev:web
 ```
 
 Create a non-buyer account (public sign-up only makes buyers):
