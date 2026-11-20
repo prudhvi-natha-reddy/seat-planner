@@ -14,14 +14,19 @@ describe("health", () => {
     expect(res.status).toBe(200);
     expect(res.body.checks).toEqual({ mongo: true, redis: true });
   });
-  it("/readyz is 503 when Redis is down", async () => {
+  it("/readyz is 503 when Redis is configured but down", async () => {
     const down = {
       ping: async () => {
         throw new Error("down");
       },
     };
-    const res = await request(buildApp(down)).get("/readyz");
+    const res = await request(buildApp({ redis: down })).get("/readyz");
     expect(res.status).toBe(503);
     expect(res.body.checks.redis).toBe(false);
+  });
+  it("/readyz only checks Mongo when Redis is not configured", async () => {
+    const res = await request(buildApp({ redis: null })).get("/readyz");
+    expect(res.status).toBe(200);
+    expect(res.body.checks).toEqual({ mongo: true });
   });
 });

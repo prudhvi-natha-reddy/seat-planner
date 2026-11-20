@@ -7,17 +7,31 @@ import { createAuthService } from "./modules/auth/auth.service.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import { createEventsRouter } from "./modules/events/events.routes.js";
 import { createOrdersRouter } from "./modules/orders/orders.routes.js";
+import { createHoldsRouter } from "./modules/holds/holds.routes.js";
+import { createRateLimiter } from "./lib/rateLimiter.js";
 import { csrfProtection } from "./middleware/csrf.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
 
 /**
  * Built from injected dependencies (not imported singletons) so tests can pass an in-memory Mongo
  * and a fake Redis, and so server.js is the only file with side effects.
- * @param {{ env: object, redis: { ping: () => Promise<string> } }} deps
+ * @param {{ env: object, redis?: { ping: () => Promise<string> } | null }} deps
  */
-export function createApp({ env, redis }) {
+export function createApp({ env, redis = null }) {
   const app = express();
   app.disable("x-powered-by");
+  // req.ip comes from X-Forwarded-For only when a trusted proxy is configured; otherwise anyone could
+  // send a fake X-Forwarded-For and dodge per-IP rate limits.
+  app.set("trust proxy", env.TRUST_PROXY);
+
+  // One limiter per dimension; each has its own bounded memory (see lib/rateLimiter.js).
+  const minute = 60_000;
+  const limiters = {
+    authPerIp: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_AUTH_PER_IP }),
+    loginPerEmail: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_LOGIN_PER_EMAIL }),
+    holdsPerUser: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_HOLDS_PER_USER }),
+    holdsPerIp: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_HOLDS_PER_IP }),
+  };
   app.use(helmet());
   app.use(cors({ origin: env.CORS_ORIGIN.split(","), credentials: true }));
   app.use(express.json({ limit: "100kb" }));
@@ -26,20 +40,24 @@ export function createApp({ env, redis }) {
   // Liveness: process is up. Readiness: dependencies reachable (used by load balancer / Compose).
   app.get("/healthz", (_req, res) => res.json({ status: "ok" }));
   app.get("/readyz", async (_req, res) => {
-    const checks = { mongo: mongoose.connection.readyState === 1, redis: false };
-    try {
-      checks.redis = (await redis.ping()) === "PONG";
-    } catch {
-      /* stays false */
+    const checks = { mongo: mongoose.connection.readyState === 1 };
+    if (redis) {
+      checks.redis = false;
+      try {
+        checks.redis = (await redis.ping()) === "PONG";
+      } catch {
+        /* stays false */
+      }
     }
-    const ready = checks.mongo && checks.redis;
+    const ready = Object.values(checks).every(Boolean);
     res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "unavailable", checks });
   });
 
   const api = express.Router();
   api.use(csrfProtection(["/auth/login", "/auth/register"]));
-  api.use(createAuthRouter({ env, authService: createAuthService(env) }));
+  api.use(createAuthRouter({ env, authService: createAuthService(env), limiters }));
   api.use(createEventsRouter({ env }));
+  api.use(createHoldsRouter({ env, limiters }));
   api.use(createOrdersRouter({ env }));
   app.use("/api/v1", api);
 

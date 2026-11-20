@@ -1,32 +1,36 @@
-// Usage: pnpm --filter @ticketing/api dev:memory
-// Runs the API against a throwaway in-memory MongoDB replica set (no Docker needed) and seeds the
-// demo event. Data is lost on exit. Redis is stubbed, so this works for Phases 1-3 only; from Phase 4
-// (holds in Redis) use Docker Compose.
+// Usage: pnpm dev:api:memory   (from the repo root)
+// Runs the API against a throwaway in-memory MongoDB replica set (no Docker needed), seeds the demo
+// event and runs the hold-expiry sweeper. Data is lost on exit. No Redis until the final phase.
 import { MongoMemoryReplSet } from "mongodb-memory-server";
-import mongoose from "mongoose";
 import { loadEnv } from "../lib/env.js";
+import { connectDb, disconnectDb } from "../lib/db.js";
 import { createApp } from "../app.js";
 import { logger } from "../lib/logger.js";
+import { startHoldSweeper } from "../modules/holds/holdSweeper.js";
 import { seedDemoEvent, DEMO_ORGANIZER } from "./seed.js";
 
 const replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-await mongoose.connect(replSet.getUri());
 const env = loadEnv({
   ...process.env,
   MONGO_URI: replSet.getUri(),
-  REDIS_URL: "stub",
   JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET ?? "dev-only-secret-do-not-use-in-production-1",
 });
+await connectDb(env.MONGO_URI);
 const event = await seedDemoEvent();
-const redis = { ping: async () => "PONG" };
-createApp({ env, redis }).listen(env.PORT, () => {
+const sweeper = startHoldSweeper({ intervalMs: env.HOLD_SWEEP_INTERVAL_MS });
+const server = createApp({ env }).listen(env.PORT, () => {
   logger.info(`api (in-memory mongo) on :${env.PORT}`);
   logger.info(
     `demo event ${event._id}; organizer ${DEMO_ORGANIZER.email} / ${DEMO_ORGANIZER.password}`,
   );
 });
-process.on("SIGINT", async () => {
-  await mongoose.disconnect();
+
+async function shutdown() {
+  await sweeper.stop();
+  server.close();
+  await disconnectDb();
   await replSet.stop();
   process.exit(0);
-});
+}
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

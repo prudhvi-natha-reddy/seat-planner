@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { SEAT_LIMITS } from "@ticketing/shared";
 import { AppError } from "../../lib/errors.js";
+import { withTransaction } from "../../lib/db.js";
 import { Event } from "./event.model.js";
 import { Section } from "./section.model.js";
 import { Seat } from "../seats/seat.model.js";
@@ -116,17 +117,12 @@ export const eventsService = {
     }
 
     const seats = generateSeats({ eventId: event._id, sections });
-    const session = await mongoose.startSession();
-    try {
-      await session.withTransaction(async () => {
-        await Seat.deleteMany({ eventId: event._id }, { session });
-        for (let i = 0; i < seats.length; i += 1000) {
-          await Seat.insertMany(seats.slice(i, i + 1000), { session });
-        }
-      });
-    } finally {
-      await session.endSession();
-    }
+    await withTransaction(async (session) => {
+      await Seat.deleteMany({ eventId: event._id }, { session });
+      for (let i = 0; i < seats.length; i += 1000) {
+        await Seat.insertMany(seats.slice(i, i + 1000), { session });
+      }
+    });
     return { seatCount: seats.length };
   },
 

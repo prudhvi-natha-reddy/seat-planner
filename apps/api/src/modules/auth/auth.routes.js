@@ -3,12 +3,18 @@ import { registerSchema, loginSchema } from "@ticketing/shared";
 import { validate } from "../../middleware/validate.js";
 import { authenticate } from "../../middleware/auth.js";
 import { CSRF_COOKIE, newCsrfToken } from "../../middleware/csrf.js";
+import { rateLimit } from "../../middleware/rateLimit.js";
 
 const REFRESH_COOKIE = "refresh_token";
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
 
-export function createAuthRouter({ env, authService }) {
+export function createAuthRouter({ env, authService, limiters }) {
   const router = Router();
+  // Shared per-IP budget for login + register (password guessing and sign-up spam).
+  const perIp = rateLimit(limiters.authPerIp, (req) => req.ip);
+  // Per-account budget slows guessing one victim's password from many IPs. Trade-off: someone can
+  // burn a victim's budget and delay their login for up to a minute (documented in decisions.md).
+  const perEmail = rateLimit(limiters.loginPerEmail, (req) => req.body.email);
   const secure = env.NODE_ENV === "production";
   const base = { sameSite: "lax", secure };
 
@@ -36,6 +42,7 @@ export function createAuthRouter({ env, authService }) {
 
   router.post(
     "/auth/register",
+    perIp,
     validate(registerSchema),
     wrap(async (req, res) => {
       const s = await authService.register(req.body);
@@ -46,7 +53,9 @@ export function createAuthRouter({ env, authService }) {
 
   router.post(
     "/auth/login",
+    perIp,
     validate(loginSchema),
+    perEmail, // after validate: the email is normalised (trimmed, lower-cased) by then
     wrap(async (req, res) => {
       const s = await authService.login(req.body);
       setSession(res, s);

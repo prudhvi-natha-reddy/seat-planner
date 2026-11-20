@@ -84,3 +84,14 @@ export const holdCreateSchema = z.object({
 
 /** Server-side total: sum of integer minor units. Lives here so web and api share one definition. */
 export const sumCents = (items) => items.reduce((n, it) => n + it.priceCents, 0);
+
+// ---- Holds & tickets (Phase 4) ----
+
+/** Order statuses that keep a seat reserved for the buyer (one such order per user per event). */
+export const ACTIVE_HOLD_STATUSES = ["PENDING", "PAYMENT_IN_PROGRESS"];
+export const TICKET_STATUSES = ["VALID", "USED", "CANCELLED"];
+
+/** Client-generated retry key: a UUID is typical; anything URL-safe of sensible length is accepted. */
+export const idempotencyKeySchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{8,128}$/, "Idempotency-Key must be 8-128 characters of A-Z a-z 0-9 _ -");
