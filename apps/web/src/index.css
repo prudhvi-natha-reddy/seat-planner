@@ -314,11 +314,13 @@
   }
 }
 
-/* Respect "reduce motion" everywhere: animations and transitions become instant. */
+/* Respect "reduce motion" everywhere: animations and transitions become instant. The delay must go
+   too: staggered list items would otherwise sit invisible (opacity 0) for their delay. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
+    animation-delay: 0s !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

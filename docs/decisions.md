@@ -149,3 +149,25 @@ Redis and Docker moved to the final phase so features and correctness come first
   cookie the client skips `/me` and the silent refresh (previously two 401s per page load).
 - **`e2e/screenshots.mjs`** (Playwright) drives the app on a 390 px phone and a 1440 px laptop,
   saves screenshots, and fails on console errors or horizontal overflow.
+
+## Phase 5: organizer UI and event staff
+
+- **One seat-map generator for preview and save.** `generateSeats` moved to `@ticketing/shared`; the
+  editor's live preview runs the exact code the API runs, so what the organizer sees is what is saved.
+- **The preview never blocks typing.** It can be thousands of SVG elements, so it renders from a
+  `useDeferredValue` copy of the form; it is not drawn at all above the 5,000-seat cap.
+- **Deleting a tier deletes its seats in the same transaction** (a seat without a tier has no price),
+  and **publish refuses while any tier has no seats** (it would be on sale with "0 left" forever).
+- **Staff are assigned by email, but unknown emails and buyer emails get the same 404**, so the form
+  cannot be used to discover who has an account. One assignment per person per event (unique index).
+- **Role guards in the UI are a convenience, not security.** `RequireRole` decides what to show;
+  the API checks role and ownership on every request regardless.
+- **Editor state lives in the URL** (`?step=map`): back button, refresh and links land on the same
+  step. The map editor is remounted (React `key`) whenever the saved map changes, so it always starts
+  from what is stored instead of syncing state in effects.
+- **Prices are parsed with integer arithmetic.** `19.99 * 100` is `1998.9999…` in floating point, so
+  rupees are split into whole and fractional parts as strings, never multiplied as floats.
+- **Seat map first view aims for readable seats (~18 px):** small venues show whole; big tall venues
+  open at full width with the stage on top.
+- **Bug fixed:** with "reduce motion" on, staggered list items stayed invisible for their animation
+  delay (up to ~0.5 s). The reduced-motion rule now zeroes `animation-delay` too.

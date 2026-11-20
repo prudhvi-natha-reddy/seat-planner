@@ -1,20 +1,11 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuthMutation } from "../api/hooks.js";
-import { ErrorBox } from "../components/ui.jsx";
+import { ErrorBox, Field } from "../components/ui.jsx";
 import { IconArrowRight, IconEye, IconEyeOff } from "../components/icons.jsx";
 
-function Field({ id, label, hint, children }) {
-  return (
-    <div>
-      <label htmlFor={id} className="mb-1.5 block text-sm font-bold">
-        {label}
-      </label>
-      {children}
-      {hint && <p className="mt-1.5 text-xs text-ink-muted">{hint}</p>}
-    </div>
-  );
-}
+/** Where each role lands after logging in (unless they were sent here from a specific page). */
+const HOME_BY_ROLE = { organizer: "/organizer", staff: "/staff" };
 
 export function AuthPage({ mode }) {
   const isRegister = mode === "register";
@@ -28,7 +19,10 @@ export function AuthPage({ mode }) {
   const submit = (e) => {
     e.preventDefault();
     const body = isRegister ? form : { email: form.email, password: form.password };
-    m.mutate(body, { onSuccess: () => nav(loc.state?.from ?? "/", { replace: true }) });
+    m.mutate(body, {
+      onSuccess: ({ user }) =>
+        nav(loc.state?.from ?? HOME_BY_ROLE[user.role] ?? "/", { replace: true }),
+    });
   };
 
   const err = m.error;

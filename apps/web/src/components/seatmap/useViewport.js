@@ -14,6 +14,8 @@ import {
 const PAD = 24;
 const MIN_VIEW_W = 200; // most zoomed in: about 6 seats across
 const ANIMATION_MS = 260;
+const SEAT_UNITS = 22; // a seat's diameter in world units
+const READABLE_SEAT_PX = 18; // the first view aims for seats about this big on screen
 
 const prefersReducedMotion = () =>
   typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -34,16 +36,21 @@ export function useViewport(svgRef, content) {
     };
     const fitTarget = () => fitBox(content, aspect(), PAD);
     /**
-     * First view: the venue at FULL WIDTH with the stage at the top. A tall venue (sections stacked
-     * under the stage) squeezed whole into a wide box would make every seat a few pixels across;
-     * full width makes them about 3x bigger. If the whole venue fits at full width, centre it.
+     * First view, aiming for readable seats (about 18 px), stage at the top:
+     *  - small venue: the whole venue fits with seats at least that big, so show all of it;
+     *  - big, tall venue: showing all of it would make seats a few pixels wide, so zoom in, but
+     *    never further than the venue's full width (nothing is cut off sideways).
      */
     const initialTarget = () => {
-      const a = aspect();
-      const w = content.w + 2 * PAD;
-      const h = w / a;
-      if (h >= content.h + 2 * PAD) return fitTarget();
-      return { x: content.x - PAD, y: content.y - PAD, w, h };
+      const r = svgRef.current?.getBoundingClientRect();
+      const full = fitTarget();
+      const fullWidth = content.w + 2 * PAD;
+      if (!r?.width || full.w <= fullWidth) return full; // already shows everything at full width
+      const readable = (SEAT_UNITS * r.width) / READABLE_SEAT_PX;
+      const w = clamp(readable, fullWidth, full.w);
+      if (w >= full.w) return full;
+      const h = w / aspect();
+      return { x: content.x + content.w / 2 - w / 2, y: content.y - PAD, w, h };
     };
     const limits = () => ({ minW: MIN_VIEW_W, maxW: Math.max(MIN_VIEW_W, fitTarget().w * 1.3) });
     const apply = (b) => {

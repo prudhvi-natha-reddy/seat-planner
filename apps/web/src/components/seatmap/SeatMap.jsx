@@ -69,6 +69,7 @@ export function SeatMap({
   rejected,
   focusSectionId,
   onToggle,
+  readOnly = false, // preview mode (organizer editor): browse and zoom, but nothing is selectable
 }) {
   const svgRef = useRef(null);
   const containerRef = useRef(null);
@@ -132,17 +133,18 @@ export function SeatMap({
     setHint(text);
   }, []);
   useEffect(() => {
-    if (window.matchMedia?.("(pointer: coarse)").matches)
-      showHint("Pinch to zoom · tap a seat to pick it", 3500);
+    if (window.matchMedia?.("(pointer: coarse)").matches) {
+      showHint(readOnly ? "Pinch to zoom" : "Pinch to zoom · tap to pick", 3500);
+    }
     return () => {
       clearTimeout(hintTimer.current);
       setHoverSeat(null);
     };
-  }, [showHint]);
+  }, [showHint, readOnly]);
 
   // Handlers below read fresh data through this ref, so they never change identity and the
   // memoised seats are not re-rendered when the parent re-renders.
-  const latest = useLatest({ seatById, grid, viewport, onToggle, groups });
+  const latest = useLatest({ seatById, grid, viewport, onToggle, groups, readOnly });
 
   // ---- Pointer gestures (pan, pinch) ----
   const pointers = useRef(new Map());
@@ -258,7 +260,12 @@ export function SeatMap({
   const onActivate = useCallback(
     (id, viaKeyboard) => {
       if (!viaKeyboard && moved.current) return; // that "click" was the end of a drag/pinch
-      const { seatById: seatsNow, viewport: vp, onToggle: toggle } = latest.current;
+      const {
+        seatById: seatsNow,
+        viewport: vp,
+        onToggle: toggle,
+        readOnly: preview,
+      } = latest.current;
       setActiveId(id);
       if (!viaKeyboard && pointerType.current === "touch") {
         const el = svgRef.current?.querySelector(`[data-seat-id="${id}"]`);
@@ -271,7 +278,7 @@ export function SeatMap({
         }
         setHoverSeat(id);
       }
-      toggle(id);
+      if (!preview) toggle(id);
     },
     [latest, showHint],
   );
@@ -451,7 +458,8 @@ export function SeatMap({
         {hint && (
           <div
             role="status"
-            className="pointer-events-none absolute top-3 left-1/2 max-w-[90%] -translate-x-1/2 animate-fade truncate rounded-full border-2 border-ink bg-ink px-4 py-1.5 text-sm font-semibold text-paper"
+            // Phones: top-left, clear of the zoom buttons (top-right). Laptops: centred.
+            className="pointer-events-none absolute top-3 left-3 max-w-[calc(100%-5rem)] animate-fade truncate rounded-full border-2 border-ink bg-ink px-4 py-1.5 text-sm font-semibold text-paper lg:left-1/2 lg:max-w-[90%] lg:-translate-x-1/2"
           >
             {hint}
           </div>

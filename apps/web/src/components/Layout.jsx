@@ -11,6 +11,16 @@ function NavItems({ me, onLogout, loggingOut, vertical }) {
       <NavLink to="/" end className={linkClass}>
         Shows
       </NavLink>
+      {me?.role === "organizer" && (
+        <NavLink to="/organizer" className={linkClass}>
+          My events
+        </NavLink>
+      )}
+      {me?.role === "staff" && (
+        <NavLink to="/staff" className={linkClass}>
+          My gates
+        </NavLink>
+      )}
       {me ? (
         <>
           <span className="flex items-center gap-2 px-2 text-sm font-semibold">

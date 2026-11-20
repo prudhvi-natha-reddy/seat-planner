@@ -98,3 +98,9 @@ export function Logo({ size = 30 }) {
     </svg>
   );
 }
+
+export const IconCheck = (p) => (
+  <Svg {...p}>
+    <path d="M5 12.5l4.5 4.5L19 7.5" />
+  </Svg>
+);
