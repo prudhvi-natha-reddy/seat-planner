@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { get, post, del, ApiError } from "./client.js";
+import { get, post, del, ApiError, hasSession } from "./client.js";
 import { clockOffset, remainingMs } from "../lib/clock.js";
 
 export const keys = {
@@ -14,6 +14,7 @@ export function useMe() {
   return useQuery({
     queryKey: keys.me,
     queryFn: async () => {
+      if (!hasSession()) return null; // no session cookie: logged out, no need to ask the server
       try {
         return (await get("/me")).user;
       } catch (e) {
@@ -37,10 +38,12 @@ export const useEvents = (q, page) =>
   useQuery({
     queryKey: keys.events(q, page),
     queryFn: () => get(`/events?q=${encodeURIComponent(q)}&page=${page}`),
+    // Keep showing the previous results while a new search loads (no skeleton flash while typing).
+    placeholderData: (previous) => previous,
   });
 
 export const useEvent = (id) =>
-  useQuery({ queryKey: keys.event(id), queryFn: () => get(`/events/${id}`) });
+  useQuery({ queryKey: keys.event(id), queryFn: () => get(`/events/${id}`), enabled: !!id });
 
 export const useSeats = (id) =>
   useQuery({ queryKey: keys.seats(id), queryFn: () => get(`/events/${id}/seats`), enabled: !!id });

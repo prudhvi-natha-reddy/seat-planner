@@ -1,40 +1,238 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
+import { MAX_SEATS_PER_ORDER } from "@ticketing/shared";
 import { useEvent, useSeats, useCreateHold, useMe } from "../api/hooks.js";
 import { useSelection } from "../store/selection.js";
 import { SeatMap } from "../components/seatmap/SeatMap.jsx";
 import { buildStatusMap } from "../components/seatmap/seatStatus.js";
-import { Skeleton, ErrorBox, Empty } from "../components/ui.jsx";
+import { useLatest } from "../components/seatmap/useLatest.js";
+import { Skeleton, ErrorBox, Empty, Notice, Perforation } from "../components/ui.jsx";
+import { IconArrowLeft, IconChevronUp, IconClose } from "../components/icons.jsx";
 import { formatCents } from "../lib/money.js";
+import { dateParts } from "../lib/dates.js";
 import { keyForSelection } from "../lib/idempotency.js";
-import { MAX_SEATS_PER_ORDER } from "@ticketing/shared";
 
 /** Turns a failed hold into something a buyer can act on. */
 function HoldError({ error }) {
   const e = error.body?.error;
   if (error.code === "ACTIVE_HOLD_EXISTS") {
     return (
-      <ErrorBox>
-        You already have seats on hold for this event.{" "}
+      <Notice tone="warning" title="You already have a hold here">
+        One hold per show at a time.{" "}
         {e?.orderId && (
-          <Link to={`/orders/${e.orderId}`} className="font-medium underline">
+          <Link to={`/orders/${e.orderId}`} className="font-bold text-ink underline">
             Go to your hold
           </Link>
         )}
-      </ErrorBox>
+      </Notice>
     );
   }
   if (error.code === "RATE_LIMITED") {
     return (
-      <ErrorBox>Too many attempts. Try again in {e?.retryAfterSeconds ?? 60} seconds.</ErrorBox>
+      <Notice tone="warning" title="Slow down a little">
+        Too many attempts. Try again in {e?.retryAfterSeconds ?? 60} seconds.
+      </Notice>
     );
   }
-  // Taken seats with known ids are shown by the "just taken" banner instead.
-  if (error.code === "SEATS_UNAVAILABLE" && e?.conflictingSeatIds?.length) return null;
   if (error.status === undefined) {
-    return <ErrorBox>Network problem. Check your connection and press the button again.</ErrorBox>;
+    return (
+      <Notice tone="error" title="Network problem">
+        Check your connection and press hold again. It is safe: you will not get two holds.
+      </Notice>
+    );
   }
   return <ErrorBox error={error} />;
+}
+const holdErrorShown = (error) =>
+  !!error && !(error.code === "SEATS_UNAVAILABLE" && error.body?.error?.conflictingSeatIds?.length);
+
+function EventHeader({ ev, seatCount, tierCount }) {
+  const d = dateParts(ev.startsAt);
+  return (
+    <header className="mb-6 grid gap-5 sm:grid-cols-[1fr_auto] sm:items-end">
+      <div className="min-w-0">
+        <Link to="/" className="label-caps inline-flex items-center gap-1.5 hover:text-ink">
+          <IconArrowLeft size={14} /> All shows
+        </Link>
+        <h1 className="headline mt-3 text-5xl break-words sm:text-7xl">{ev.title}</h1>
+        <p className="mt-3 text-ink-soft">
+          {ev.venue} · {seatCount.toLocaleString("en-IN")} seats · {tierCount} price tier
+          {tierCount === 1 ? "" : "s"}
+        </p>
+      </div>
+      <time
+        dateTime={ev.startsAt}
+        className="flex self-start overflow-hidden rounded-xl border-2 border-ink bg-mustard font-mono shadow-print-sm sm:self-end"
+      >
+        <span className="sr-only">{d.full}</span>
+        <span aria-hidden="true" className="px-3 py-1.5 text-center sm:px-4 sm:py-2">
+          <span className="block text-3xl leading-none font-bold sm:text-4xl">{d.day}</span>
+          <span className="text-xs font-semibold">{d.month}</span>
+        </span>
+        <span
+          aria-hidden="true"
+          className="border-l-2 border-dashed border-ink px-3 py-1.5 text-sm font-semibold sm:px-4 sm:py-2"
+        >
+          <span className="block">{d.weekday}</span>
+          <span className="block text-xl font-bold sm:text-2xl">{d.time}</span>
+        </span>
+      </time>
+    </header>
+  );
+}
+
+function SectionChips({ sections, availability, focusId, onFocus }) {
+  return (
+    <div
+      className="no-scrollbar -mx-4 mb-4 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0"
+      role="group"
+      aria-label="Price tiers: choose one to zoom to it"
+    >
+      <button className="chip pl-4" aria-pressed={!focusId} onClick={() => onFocus(null)}>
+        All seats
+      </button>
+      {sections.map((s) => (
+        <button
+          key={s._id}
+          className="chip"
+          aria-pressed={focusId === s._id}
+          onClick={() => onFocus(focusId === s._id ? null : s._id)}
+        >
+          <span
+            className="h-6 w-6 rounded-full border-2 border-ink"
+            style={{ background: s.color }}
+          />
+          {s.name}
+          <span className="font-mono text-xs opacity-80">{formatCents(s.priceCents)}</span>
+          <span className="rounded-full border border-ink/20 bg-paper px-2 py-0.5 font-mono text-[0.7rem] text-ink">
+            {(availability.get(s._id) ?? 0).toLocaleString("en-IN")} left
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function SelectionList({ lines, onRemove }) {
+  if (!lines.length) {
+    return (
+      <p className="text-sm text-ink-soft">
+        Tap seats on the map to pick them. Up to {MAX_SEATS_PER_ORDER} per order.
+      </p>
+    );
+  }
+  return (
+    <ul className="space-y-2">
+      {lines.map((l) => (
+        <li
+          key={l.sid}
+          className="flex animate-rise items-center gap-3 rounded-xl border-2 border-ink bg-paper py-1.5 pr-1 pl-3"
+        >
+          <span
+            className="h-4 w-4 shrink-0 rounded-full border-2 border-ink"
+            style={{ background: l.section?.color }}
+          />
+          <span className="min-w-0 flex-1 leading-tight">
+            <span className="block font-semibold">
+              Row {l.seat?.rowLabel} · Seat {l.seat?.seatNumber}
+            </span>
+            <span className="label-caps">{l.section?.name}</span>
+          </span>
+          <span className="font-mono text-sm font-semibold">{formatCents(l.priceCents)}</span>
+          <button
+            className="btn btn-ghost btn-icon"
+            aria-label={`Remove row ${l.seat?.rowLabel} seat ${l.seat?.seatNumber}`}
+            onClick={() => onRemove(l.sid)}
+          >
+            <IconClose size={18} />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function HoldAction({ me, eventId, count, total, pending, onHold, className = "" }) {
+  if (!me) {
+    return (
+      <Link
+        to="/login"
+        state={{ from: `/events/${eventId}` }}
+        className={`btn btn-primary ${className}`}
+      >
+        Log in to hold
+      </Link>
+    );
+  }
+  if (me.role !== "buyer") {
+    return (
+      <p className={`text-sm text-ink-soft ${className}`}>Only buyer accounts can hold seats.</p>
+    );
+  }
+  return (
+    <button
+      className={`btn btn-primary ${className}`}
+      disabled={!count || pending}
+      onClick={onHold}
+    >
+      {pending ? "Holding…" : count ? `Hold ${count} · ${formatCents(total)}` : "Pick seats"}
+    </button>
+  );
+}
+
+/** Phones and tablets: a floating bar with the total and the hold button; tap to see the seats. */
+function MobileBar({ count, total, notices, list, action }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!count) setOpen(false);
+  }, [count]);
+  return (
+    <div className="fixed inset-x-0 bottom-0 z-30 lg:hidden">
+      <div className="mx-auto max-w-3xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="card shadow-print-lg">
+          {notices && <div className="space-y-2 p-3 pb-0">{notices}</div>}
+          {open && (
+            <div
+              id="mobile-selection"
+              className="max-h-[42svh] animate-rise overflow-y-auto border-b-2 border-ink/15 p-3"
+            >
+              {list}
+            </div>
+          )}
+          <div className="flex items-center gap-3 p-3">
+            <button
+              type="button"
+              className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default"
+              aria-expanded={open}
+              aria-controls="mobile-selection"
+              onClick={() => setOpen((o) => !o)}
+              disabled={!count}
+            >
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 border-ink bg-mustard font-mono text-lg font-bold">
+                {count}
+              </span>
+              <span className="min-w-0">
+                <span className="label-caps block">
+                  {count
+                    ? open
+                      ? "Hide seats"
+                      : "Your seats"
+                    : `Pick up to ${MAX_SEATS_PER_ORDER}`}
+                </span>
+                <span className="font-mono text-lg font-bold">{formatCents(total)}</span>
+              </span>
+              {count > 0 && (
+                <IconChevronUp
+                  className={`ml-auto shrink-0 transition-transform ${open ? "rotate-180" : ""}`}
+                />
+              )}
+            </button>
+            {action}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function EventDetail() {
@@ -46,34 +244,60 @@ export function EventDetail() {
   const hold = useCreateHold(id);
   const { selected, rejected, toggle, setEvent, rejectSeats, pruneUnavailable, clear } =
     useSelection();
+  const [focusSection, setFocusSection] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [announcement, setAnnouncement] = useState("");
+  const noticeTimer = useRef(0);
   /** Idempotency key for the current hold attempt; see lib/idempotency.js. */
   const attemptRef = useRef(null);
 
   useEffect(() => setEvent(id), [id, setEvent]);
+  useEffect(() => () => clearTimeout(noticeTimer.current), []);
 
   const seats = useMemo(() => seatsQ.data?.seats ?? [], [seatsQ.data]);
+  const sections = useMemo(() => event.data?.sections ?? [], [event.data]);
   const statusMap = useMemo(() => buildStatusMap(seats), [seats]);
   // If a refetch shows a selected seat is now held/sold, drop it silently.
   useEffect(() => {
     if (seats.length) pruneUnavailable((sid) => statusMap.get(sid));
   }, [statusMap, seats.length, pruneUnavailable]);
 
-  const sectionsById = useMemo(
-    () => new Map((event.data?.sections ?? []).map((s) => [s._id, s])),
-    [event.data],
-  );
+  const sectionsById = useMemo(() => new Map(sections.map((s) => [s._id, s])), [sections]);
   const seatsById = useMemo(() => new Map(seats.map((s) => [s.seatId, s])), [seats]);
-  const sectionColor = useCallback((sid) => sectionsById.get(sid)?.color, [sectionsById]);
+  const availability = useMemo(() => {
+    const m = new Map();
+    for (const s of seats) {
+      if (statusMap.get(s.seatId) === "available")
+        m.set(s.sectionId, (m.get(s.sectionId) ?? 0) + 1);
+    }
+    return m;
+  }, [seats, statusMap]);
 
-  // Must stay referentially stable: every <Seat> is memoised on its props, and a new function here
-  // would re-render all 2,000 of them.
+  const flash = useCallback((text) => {
+    clearTimeout(noticeTimer.current);
+    setNotice(text);
+    noticeTimer.current = setTimeout(() => setNotice(null), 3500);
+  }, []);
+
+  // Must stay referentially stable: every <Seat> is memoised on its props, and a new function
+  // here would re-render all 2,000 of them.
+  const latest = useLatest({ seatsById });
   const resetHold = hold.reset;
   const onToggle = useCallback(
     (seatId) => {
-      toggle(seatId);
+      const wasSelected = useSelection.getState().selected.has(seatId);
+      const ok = toggle(seatId);
       resetHold();
+      if (!ok) {
+        flash(`You can pick up to ${MAX_SEATS_PER_ORDER} seats per order.`);
+        setAnnouncement(`Limit reached: up to ${MAX_SEATS_PER_ORDER} seats.`);
+        return;
+      }
+      const seat = latest.current.seatsById.get(seatId);
+      const name = seat ? `Row ${seat.rowLabel} seat ${seat.seatNumber}` : "Seat";
+      setAnnouncement(`${name} ${wasSelected ? "removed" : "selected"}.`);
     },
-    [toggle, resetHold],
+    [toggle, resetHold, flash, latest],
   );
 
   // Display-only total; the server recomputes it from section prices.
@@ -107,92 +331,110 @@ export function EventDetail() {
   };
 
   if (event.error) return <ErrorBox error={event.error} />;
-  if (event.isPending)
+  if (event.isPending) {
     return (
-      <div className="space-y-3">
-        <Skeleton className="h-8 w-1/2" />
-        <Skeleton className="h-[70vh]" />
+      <div className="space-y-4">
+        <Skeleton className="h-6 w-32" />
+        <Skeleton className="h-20 w-3/4" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-[58svh]" />
       </div>
     );
+  }
   const ev = event.data.event;
 
+  const showNotices = rejected.size > 0 || !!notice || holdErrorShown(hold.error);
+  const notices = showNotices ? (
+    <>
+      {rejected.size > 0 && (
+        <Notice tone="error" title="Someone beat you to it">
+          {rejected.size} seat{rejected.size > 1 ? "s were" : " was"} just taken and removed from
+          your selection. Your other seats are still yours to hold.
+        </Notice>
+      )}
+      {notice && <Notice tone="warning">{notice}</Notice>}
+      {holdErrorShown(hold.error) && <HoldError error={hold.error} />}
+    </>
+  ) : null;
+  const list = <SelectionList lines={lines} onRemove={onToggle} />;
+  const actionProps = {
+    me,
+    eventId: id,
+    count: selected.size,
+    total,
+    pending: hold.isPending,
+    onHold,
+  };
+
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-      <div>
-        <h1 className="text-2xl font-semibold">{ev.title}</h1>
-        <p className="mb-4 text-sm text-gray-600">
-          {ev.venue} · {new Date(ev.startsAt).toLocaleString()}
-        </p>
-        {seatsQ.error && <ErrorBox error={seatsQ.error} />}
-        {seatsQ.isPending && <Skeleton className="h-[70vh]" />}
-        {seatsQ.data && seats.length === 0 && <Empty>This event has no seats yet.</Empty>}
-        {seats.length > 0 && (
-          <SeatMap
-            seats={seats}
-            statusMap={statusMap}
-            selected={selected}
-            rejected={rejected}
-            sectionColor={sectionColor}
-            onToggle={onToggle}
-          />
-        )}
+    <div className="pb-44 lg:pb-0">
+      <p className="sr-only" role="status" aria-live="polite">
+        {announcement}
+      </p>
+      <EventHeader ev={ev} seatCount={seats.length} tierCount={sections.length} />
+      <SectionChips
+        sections={sections}
+        availability={availability}
+        focusId={focusSection}
+        onFocus={setFocusSection}
+      />
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0">
+          {seatsQ.error && <ErrorBox error={seatsQ.error} />}
+          {seatsQ.isPending && <Skeleton className="h-[58svh]" />}
+          {seatsQ.data && seats.length === 0 && (
+            <Empty title="No seats yet">The organiser has not published a seat map.</Empty>
+          )}
+          {seats.length > 0 && (
+            <SeatMap
+              seats={seats}
+              sections={sections}
+              statusMap={statusMap}
+              selected={selected}
+              rejected={rejected}
+              focusSectionId={focusSection}
+              onToggle={onToggle}
+            />
+          )}
+        </div>
+
+        <aside className="hidden lg:block" aria-label="Your selection">
+          <div className="card sticky top-24 shadow-print">
+            <div className="px-5 pt-5 pb-4">
+              <p className="label-caps">Your tickets</p>
+              <h2 className="headline mt-1 text-4xl">
+                {selected.size
+                  ? `${selected.size} seat${selected.size === 1 ? "" : "s"}`
+                  : "None yet"}
+              </h2>
+            </div>
+            <Perforation />
+            <div className="space-y-4 p-5">
+              {notices}
+              {list}
+              {lines.length > 0 && (
+                <div className="flex items-baseline justify-between border-t-2 border-ink pt-3">
+                  <span className="font-bold">Total</span>
+                  <span className="font-mono text-xl font-bold">{formatCents(total)}</span>
+                </div>
+              )}
+              <HoldAction {...actionProps} className="w-full" />
+              <p className="text-xs text-ink-muted">
+                Once you press hold, the seats are yours for 5 minutes. Nobody else can take them.
+              </p>
+            </div>
+          </div>
+        </aside>
       </div>
-      <aside className="h-fit space-y-3 rounded-lg border border-gray-200 bg-white p-4">
-        <h2 className="font-semibold">Your selection</h2>
-        <ul className="space-y-1 text-sm">
-          {event.data.sections.map((s) => (
-            <li key={s._id} className="flex items-center gap-2 text-gray-600">
-              <span className="inline-block h-3 w-3 rounded-full" style={{ background: s.color }} />{" "}
-              {s.name} · {formatCents(s.priceCents)}
-            </li>
-          ))}
-        </ul>
-        {rejected.size > 0 && (
-          <ErrorBox>
-            {rejected.size} seat{rejected.size > 1 ? "s were" : " was"} just taken by someone else
-            and removed from your selection. Your other seats are still selected.
-          </ErrorBox>
-        )}
-        {lines.length === 0 ? (
-          <p className="text-sm text-gray-500">
-            Pick up to {MAX_SEATS_PER_ORDER} seats on the map.
-          </p>
-        ) : (
-          <ul className="divide-y divide-gray-100 text-sm">
-            {lines.map((l) => (
-              <li key={l.sid} className="flex justify-between py-1">
-                <span>
-                  Row {l.seat?.rowLabel} seat {l.seat?.seatNumber}{" "}
-                  <span className="text-gray-500">({l.section?.name})</span>
-                </span>
-                <span>{formatCents(l.priceCents)}</span>
-              </li>
-            ))}
-            <li className="flex justify-between py-2 font-semibold">
-              <span>Total</span>
-              <span>{formatCents(total)}</span>
-            </li>
-          </ul>
-        )}
-        {hold.error && <HoldError error={hold.error} />}
-        {!me ? (
-          <Link to="/login" state={{ from: `/events/${id}` }} className="btn block text-center">
-            Log in to hold seats
-          </Link>
-        ) : me.role !== "buyer" ? (
-          <p className="text-sm text-gray-500">Only buyer accounts can hold seats.</p>
-        ) : (
-          <button
-            className="btn w-full"
-            disabled={selected.size === 0 || hold.isPending}
-            onClick={onHold}
-          >
-            {hold.isPending
-              ? "Holding…"
-              : `Hold ${selected.size || ""} seat${selected.size === 1 ? "" : "s"} for 5 minutes`}
-          </button>
-        )}
-      </aside>
+
+      <MobileBar
+        count={selected.size}
+        total={total}
+        notices={notices}
+        list={list}
+        action={<HoldAction {...actionProps} className="shrink-0" />}
+      />
     </div>
   );
 }

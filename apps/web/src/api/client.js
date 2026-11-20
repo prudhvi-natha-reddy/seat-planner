@@ -20,6 +20,13 @@ const readCookie = (name) =>
     .find((c) => c.startsWith(`${name}=`))
     ?.slice(name.length + 1);
 
+/**
+ * The readable csrf_token cookie is set at login and cleared at logout, with the same lifetime as
+ * the refresh token. If it is missing there is no session, so we skip requests that can only 401
+ * (anonymous visitors would otherwise make two failing calls, /me and /auth/refresh, per page load).
+ */
+export const hasSession = () => Boolean(readCookie("csrf_token"));
+
 async function raw(method, path, body, extraHeaders) {
   const headers = { Accept: "application/json", ...extraHeaders };
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -43,7 +50,7 @@ function refreshOnce() {
 
 export async function api(method, path, body, headers = {}) {
   let { res, json } = await raw(method, path, body, headers);
-  if (res.status === 401 && !path.startsWith("/auth/")) {
+  if (res.status === 401 && !path.startsWith("/auth/") && hasSession()) {
     const r = await refreshOnce();
     if (r.res.ok) ({ res, json } = await raw(method, path, body, headers));
   }

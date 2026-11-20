@@ -53,9 +53,9 @@ export async function seedDemoEvent() {
 
   // Prices in paise: Rs 5000, 2500, 1000.
   const [vip, standard, economy] = await Promise.all([
-    eventsService.addSection(event, { name: "VIP", priceCents: 500_000, color: "#d4a017" }),
-    eventsService.addSection(event, { name: "Standard", priceCents: 250_000, color: "#2563eb" }),
-    eventsService.addSection(event, { name: "Economy", priceCents: 100_000, color: "#16a34a" }),
+    eventsService.addSection(event, { name: "VIP", priceCents: 500_000, color: "#e5432b" }),
+    eventsService.addSection(event, { name: "Standard", priceCents: 250_000, color: "#edb230" }),
+    eventsService.addSection(event, { name: "Economy", priceCents: 100_000, color: "#5f8f72" }),
   ]);
 
   // 10x20 + 30x30 + 30x30 = 200 + 900 + 900 = 2,000 seats

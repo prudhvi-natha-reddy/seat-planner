@@ -123,3 +123,29 @@ Redis and Docker moved to the final phase so features and correctness come first
 - **Payment vs expiry (Phase 7):** ticket issuance must check the order still owns valid holds in the
   same transaction that writes tickets; the live-ticket unique index is the last line if anything slips.
 - **Rate limits and the sweeper are per process** until Redis (see "Revised roadmap").
+
+## Frontend redesign: "Box Office" (2026-11-20)
+
+- **One small palette, enforced by the build.** Tailwind's default colours are switched off
+  (`--color-*: initial`), so only the theme's paper / ink / tomato / mustard / moss / sage exist and a
+  stray `bg-blue-600` renders nothing. Text pairs meet WCAG AA (ink on tomato 4.6:1, ink-muted on paper
+  4.8:1). Seat statuses use a shape as well as a colour (circle, tick, hatched diamond, cross).
+- **Self-hosted variable fonts** (Bricolage Grotesque with a width axis for condensed poster headlines,
+  JetBrains Mono for prices and timers): no third-party requests; `font-display: swap`.
+- **Seat map camera is imperative.** During drag/pinch the SVG `viewBox` is written straight to the
+  DOM instead of React state; otherwise panning would re-render the 2,000-seat map every frame.
+- **Gestures:** pinch and drag via Pointer Events; pointer capture starts only once a press has moved
+  6 px (capturing on press would retarget the click away from the tapped seat). This also fixed a
+  Phase 3 bug where releasing a drag over a seat toggled it.
+- **Wheel:** Ctrl/⌘ + wheel (and trackpad pinch) zooms; a plain wheel scrolls the page, so laptop
+  users are never trapped. It needs a native `{ passive: false }` listener: React's wheel handlers are
+  passive and cannot `preventDefault()`.
+- **Touch:** tapping a seat that is too small to hit reliably zooms in first instead of selecting.
+- **First view fills the width** with the stage at the top: the demo venue is tall and narrow, so
+  fitting all of it into a wide box made seats about 6 px; full width makes them about 3x bigger.
+- **Keyboard:** roving tabindex (one Tab stop, arrow keys between seats), not 2,000 Tab stops;
+  selections are announced in a polite live region.
+- **Anonymous visitors make no failing requests:** without the session's readable `csrf_token`
+  cookie the client skips `/me` and the silent refresh (previously two 401s per page load).
+- **`e2e/screenshots.mjs`** (Playwright) drives the app on a 390 px phone and a 1440 px laptop,
+  saves screenshots, and fails on console errors or horizontal overflow.

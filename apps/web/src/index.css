@@ -1,18 +1,327 @@
 @import "tailwindcss";
 
+/*
+ * "Box Office" design tokens. The default Tailwind palette is switched OFF (--color-*: initial), so
+ * only these colours exist: a stray bg-blue-600 simply produces nothing. Contrast (WCAG AA):
+ * ink on paper 15.9:1, ink-soft 8.2:1, ink-muted 4.8:1, ink on tomato 4.6:1, ink on mustard 9.7:1.
+ */
+@theme {
+  --color-*: initial;
+  --color-paper: #f3ecdf;
+  --color-paper-light: #fbf7ef;
+  --color-paper-dark: #e6dac5;
+  --color-line: #d3c6ae;
+  --color-ink: #16130f;
+  --color-ink-soft: #4a443c;
+  --color-ink-muted: #6e665a;
+  --color-tomato: #e5432b;
+  --color-tomato-dark: #b8321d;
+  --color-mustard: #edb230;
+  --color-mustard-light: #f7dc93;
+  --color-moss: #2f6b4f;
+  --color-sage: #5f8f72;
+  --color-sold: #a39a8a;
+
+  --font-sans: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --shadow-print-sm: 2px 2px 0 0 var(--color-ink);
+  --shadow-print: 4px 4px 0 0 var(--color-ink);
+  --shadow-print-lg: 7px 7px 0 0 var(--color-ink);
+
+  --ease-snap: cubic-bezier(0.2, 0.9, 0.3, 1.25);
+
+  --animate-pop: pop 240ms var(--ease-snap) both;
+  --animate-rise: rise 420ms var(--ease-snap) both;
+  --animate-marquee: marquee 32s linear infinite;
+  --animate-urgent: urgent 1s ease-in-out infinite;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  --animate-fade: fade 200ms ease-out both;
+
+  @keyframes pop {
+    from {
+      transform: scale(0.3);
+      opacity: 0;
+    }
+    to {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+  @keyframes rise {
+    from {
+      transform: translateY(14px);
+      opacity: 0;
+    }
+    to {
+      transform: none;
+      opacity: 1;
+    }
+  }
+  @keyframes marquee {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(-50%);
+    }
+  }
+  @keyframes urgent {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.45;
+    }
+  }
+  @keyframes shimmer {
+    from {
+      background-position: 200% 0;
+    }
+    to {
+      background-position: -200% 0;
+    }
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    text-size-adjust: 100%;
+  }
+  body {
+    background-color: var(--color-paper);
+    /* Faint print grain. Static, behind everything, so it costs nothing while scrolling. */
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.07'/%3E%3C/svg%3E");
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-optical-sizing: auto;
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection {
+    background: var(--color-mustard);
+    color: var(--color-ink);
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-ink);
+    outline-offset: 3px;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  button {
+    cursor: pointer;
+  }
+}
+
 @layer components {
+  /* Condensed poster headline. */
+  .headline {
+    font-weight: 800;
+    font-stretch: 75%;
+    letter-spacing: -0.01em;
+    line-height: 0.9;
+    text-transform: uppercase;
+  }
+  .label-caps {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-ink-muted);
+  }
+
   .btn {
-    @apply rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 44px; /* finger-sized */
+    padding: 0.625rem 1.25rem;
+    border: 2px solid var(--color-ink);
+    border-radius: 10px;
+    font-weight: 650;
+    line-height: 1.1;
+    color: var(--color-ink);
+    white-space: nowrap;
+    user-select: none;
+    -webkit-user-select: none;
+    transition:
+      transform 120ms ease,
+      box-shadow 120ms ease,
+      background-color 150ms ease;
+  }
+  .btn:active:not(:disabled) {
+    transform: translate(3px, 3px);
+    box-shadow: none;
+  }
+  .btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+    box-shadow: none;
+  }
+  .btn-primary {
+    background: var(--color-tomato);
+    box-shadow: var(--shadow-print);
+  }
+  .btn-primary:hover:not(:disabled) {
+    transform: translate(-1px, -1px);
+    box-shadow: 5px 5px 0 0 var(--color-ink);
+  }
+  .btn-secondary {
+    background: var(--color-paper-light);
+    box-shadow: var(--shadow-print-sm);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background: var(--color-mustard-light);
+  }
+  .btn-ghost {
+    border-color: transparent;
+    background: transparent;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 4px;
+  }
+  .btn-ghost:hover:not(:disabled) {
+    text-decoration-line: underline;
   }
   .btn-sm {
-    @apply rounded-md border border-gray-300 bg-white px-3 py-1 text-sm hover:bg-gray-50 disabled:opacity-50;
+    min-height: 38px;
+    padding: 0.375rem 0.875rem;
+    font-size: 0.875rem;
+    border-radius: 8px;
   }
+  .btn-icon {
+    min-width: 42px;
+    min-height: 42px;
+    padding: 0;
+  }
+
   .input {
-    @apply rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none;
+    width: 100%;
+    min-height: 48px;
+    padding: 0.75rem 1rem;
+    border: 2px solid var(--color-ink);
+    border-radius: 10px;
+    background: var(--color-paper-light);
+    font-size: 1rem; /* 16px: stops iOS zooming into focused inputs */
+    color: var(--color-ink);
+    transition: box-shadow 120ms ease;
   }
-  .seat:focus-visible > circle,
-  .seat:focus-visible > rect {
-    stroke: #000;
-    stroke-width: 3;
+  .input::placeholder {
+    color: var(--color-ink-muted);
+  }
+  .input:focus {
+    outline: none;
+    box-shadow: 0 0 0 4px var(--color-mustard);
+  }
+
+  .card {
+    background: var(--color-paper-light);
+    border: 2px solid var(--color-ink);
+    border-radius: 16px;
+  }
+
+  .chip {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 42px;
+    padding: 0.375rem 0.875rem 0.375rem 0.5rem;
+    border: 2px solid var(--color-ink);
+    border-radius: 999px;
+    background: var(--color-paper-light);
+    font-size: 0.875rem;
+    font-weight: 650;
+    white-space: nowrap;
+    transition:
+      background-color 150ms ease,
+      color 150ms ease,
+      transform 120ms ease;
+  }
+  .chip:hover {
+    transform: translateY(-1px);
+  }
+  .chip[aria-pressed="true"] {
+    background: var(--color-ink);
+    color: var(--color-paper);
+  }
+
+  /* Half-moon cut-outs on a ticket's perforation line (see <Perforation>). */
+  .notch {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border: 2px solid var(--color-ink);
+    border-radius: 999px;
+    background: var(--color-paper);
+  }
+
+  .skeleton {
+    border-radius: 14px;
+    background: linear-gradient(
+      100deg,
+      var(--color-paper-dark) 30%,
+      var(--color-paper-light) 50%,
+      var(--color-paper-dark) 70%
+    );
+    background-size: 200% 100%;
+    animation: var(--animate-shimmer);
+  }
+
+  /* Seat map interaction. */
+  .seat {
+    outline: none;
+  }
+  .seat-glyph {
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: transform 140ms var(--ease-snap);
+  }
+  .seat:not([aria-disabled]):hover .seat-glyph,
+  .seat:focus-visible .seat-glyph {
+    transform: scale(1.2);
+  }
+  .seat-hit {
+    fill: transparent;
+  }
+  .seat:focus-visible .seat-hit {
+    fill: var(--color-mustard-light);
+    stroke: var(--color-ink);
+    stroke-width: 2.5;
+  }
+  .seat-section {
+    transition: opacity 250ms ease;
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Respect "reduce motion" everywhere: animations and transitions become instant. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

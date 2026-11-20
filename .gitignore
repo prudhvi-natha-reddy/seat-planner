@@ -4,3 +4,6 @@ coverage/
 .env
 *.log
 .DS_Store
+e2e/screenshots/
+test-results/
+playwright-report/

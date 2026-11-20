@@ -34,4 +34,5 @@ node apps/api/src/scripts/create-user.js org@example.com password123 "Olive" org
 ```bash
 pnpm test   # Vitest + Supertest + in-memory MongoDB replica set
 pnpm lint
+pnpm screenshots   # with the app running: phone + laptop screenshots in e2e/screenshots/
 ```

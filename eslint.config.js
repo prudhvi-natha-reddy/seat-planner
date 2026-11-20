@@ -24,4 +24,9 @@ export default [
       "react/jsx-uses-vars": "error",
     },
   },
+  {
+    // Playwright scripts run in Node, but callbacks passed to page.evaluate() run in the browser.
+    files: ["e2e/**/*.{js,mjs}"],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+  },
 ];

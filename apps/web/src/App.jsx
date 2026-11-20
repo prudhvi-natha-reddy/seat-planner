@@ -4,6 +4,7 @@ import { EventList } from "./pages/EventList.jsx";
 import { EventDetail } from "./pages/EventDetail.jsx";
 import { AuthPage } from "./pages/Auth.jsx";
 import { OrderPage } from "./pages/OrderPage.jsx";
+import { NotFound } from "./pages/NotFound.jsx";
 
 export default function App() {
   return (
@@ -14,7 +15,7 @@ export default function App() {
         <Route path="orders/:id" element={<OrderPage />} />
         <Route path="login" element={<AuthPage mode="login" />} />
         <Route path="register" element={<AuthPage mode="register" />} />
-        <Route path="*" element={<p className="text-gray-500">Page not found.</p>} />
+        <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
   );

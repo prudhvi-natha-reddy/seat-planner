@@ -1,19 +1,95 @@
 import React from "react";
+import { NAV_KEYS } from "./navigation.js";
 
-const R = 11; // seat radius in grid units (seat spacing is 30)
+export const SEAT_RADIUS = 11;
+const HIT_RADIUS = SEAT_RADIUS + 5; // invisible, bigger target for fingers
 
-/** Colour AND shape per status, so colour-blind users can still read the map. */
-const STYLE = {
-  available: { fill: "#e5e7eb", stroke: "#6b7280", label: "available" },
-  selected: { fill: "#2563eb", stroke: "#1e3a8a", label: "selected" },
-  held: { fill: "#fbbf24", stroke: "#b45309", label: "held by someone else" },
-  sold: { fill: "#9ca3af", stroke: "#4b5563", label: "sold" },
-  rejected: { fill: "#fecaca", stroke: "#dc2626", label: "just taken" },
+const LABEL = {
+  available: "available",
+  selected: "selected",
+  held: "on hold for someone else",
+  sold: "sold",
+  rejected: "just taken by someone else",
 };
+const SELECTABLE = new Set(["available", "selected"]);
+
+/** One status = one shape + colour (never colour alone). Shared by the map and its legend. */
+export function SeatGlyph({ status, color }) {
+  const R = SEAT_RADIUS;
+  switch (status) {
+    case "selected":
+      return (
+        <>
+          <circle r={R + 1} className="fill-ink stroke-ink" strokeWidth={2} />
+          <path
+            d="M-5 0.5 L-1.5 4 L5.5 -4"
+            fill="none"
+            className="stroke-mustard animate-pop"
+            strokeWidth={3}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            style={{ transformBox: "fill-box", transformOrigin: "center" }}
+          />
+        </>
+      );
+    case "held":
+      return (
+        <rect
+          x={-8}
+          y={-8}
+          width={16}
+          height={16}
+          transform="rotate(45)"
+          fill="url(#seat-hatch)"
+          className="stroke-ink-muted"
+          strokeWidth={1.5}
+        />
+      );
+    case "sold":
+      return (
+        <>
+          <circle r={R} className="fill-sold" />
+          <path
+            d="M-4.5 -4.5 L4.5 4.5 M4.5 -4.5 L-4.5 4.5"
+            className="stroke-paper-light"
+            strokeWidth={2.5}
+            strokeLinecap="round"
+          />
+        </>
+      );
+    case "rejected":
+      return (
+        <>
+          <circle
+            r={R}
+            className="fill-paper-light stroke-tomato"
+            strokeWidth={2.5}
+            strokeDasharray="4 3"
+          />
+          <path
+            d="M0 -5.5 V1.5 M0 4.8 V5"
+            className="stroke-tomato"
+            strokeWidth={2.8}
+            strokeLinecap="round"
+          />
+        </>
+      );
+    default:
+      return (
+        <circle
+          r={R}
+          fill={color ?? "#d3c6ae"}
+          className="stroke-ink"
+          strokeOpacity={0.45}
+          strokeWidth={1.5}
+        />
+      );
+  }
+}
 
 /**
- * One SVG element per seat. React.memo + primitive props means a 2,000-seat map re-renders only the
- * seats whose status actually changed, not all 2,000 on every socket update.
+ * One seat. React.memo + primitive props + stable callbacks mean a 2,000-seat map re-renders only
+ * the seats whose status actually changed.
  */
 export const Seat = React.memo(function Seat({
   id,
@@ -23,73 +99,36 @@ export const Seat = React.memo(function Seat({
   seatNumber,
   status,
   color,
-  onToggle,
+  tabbable,
+  onActivate,
+  onNavigate,
 }) {
-  const s = STYLE[status] ?? STYLE.available;
-  const interactive = status === "available" || status === "selected" || status === "rejected";
-  const fill = status === "available" && color ? color : s.fill;
-  const name = `Row ${rowLabel} seat ${seatNumber}, ${s.label}`;
-
+  const selectable = SELECTABLE.has(status);
   return (
     <g
-      transform={`translate(${x}, ${y})`}
-      role={interactive ? "button" : "img"}
-      aria-label={name}
-      aria-pressed={interactive ? status === "selected" : undefined}
-      tabIndex={interactive ? 0 : -1}
-      onClick={interactive ? () => onToggle(id) : undefined}
-      onKeyDown={
-        interactive
-          ? (e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onToggle(id);
-              }
-            }
-          : undefined
-      }
-      style={{ cursor: interactive ? "pointer" : "not-allowed", outline: "none" }}
-      className="seat"
+      data-seat-id={id}
+      transform={`translate(${x} ${y})`}
+      className={`seat ${selectable ? "cursor-pointer" : "cursor-not-allowed"}`}
+      role="button"
+      aria-label={`Row ${rowLabel} seat ${seatNumber}, ${LABEL[status] ?? status}`}
+      aria-pressed={selectable ? status === "selected" : undefined}
+      aria-disabled={selectable ? undefined : true}
+      tabIndex={tabbable ? 0 : -1}
+      onClick={selectable ? () => onActivate(id, false) : undefined}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          if (selectable) onActivate(id, true);
+        } else if (NAV_KEYS.has(e.key)) {
+          e.preventDefault();
+          onNavigate(id, e.key);
+        }
+      }}
     >
-      <title>{name}</title>
-      {status === "held" ? (
-        // held: diamond
-        <rect
-          x={-R}
-          y={-R}
-          width={2 * R}
-          height={2 * R}
-          transform="rotate(45)"
-          fill={fill}
-          stroke={s.stroke}
-          strokeWidth={2}
-        />
-      ) : (
-        <circle
-          r={R}
-          fill={fill}
-          stroke={s.stroke}
-          strokeWidth={2}
-          fillOpacity={status === "available" ? 0.45 : 1}
-        />
-      )}
-      {status === "selected" && (
-        // tick
-        <path
-          d="M-5 0 L-1.5 3.5 L5 -4"
-          fill="none"
-          stroke="#fff"
-          strokeWidth={2.5}
-          strokeLinecap="round"
-        />
-      )}
-      {status === "sold" && (
-        // cross
-        <path d="M-5 -5 L5 5 M5 -5 L-5 5" stroke="#fff" strokeWidth={2.5} strokeLinecap="round" />
-      )}
-      {status === "rejected" && (
-        <path d="M0 -5 V2 M0 4.5 V5" stroke="#dc2626" strokeWidth={2.5} strokeLinecap="round" />
-      )}
+      <circle r={HIT_RADIUS} className="seat-hit" />
+      <g className="seat-glyph">
+        <SeatGlyph status={status} color={color} />
+      </g>
     </g>
   );
 });
