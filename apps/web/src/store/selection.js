@@ -8,7 +8,7 @@ import { MAX_SEATS_PER_ORDER } from "@ticketing/shared";
 export const useSelection = create((set, get) => ({
   eventId: null,
   selected: new Set(),
-  /** seatIds the server reported as taken on the last 409, for highlighting. */
+  /** seatIds taken from under the user (a 409, or a live update), for highlighting and the notice. */
   rejected: new Set(),
 
   /** Switching events clears everything. */
@@ -32,12 +32,30 @@ export const useSelection = create((set, get) => ({
       return { selected, rejected: new Set(ids) };
     }),
 
-  /** Seats that became held/sold under the user (e.g. after a snapshot refetch) must drop out. */
-  pruneUnavailable: (statusOf) =>
-    set((s) => {
-      const selected = new Set([...s.selected].filter((id) => statusOf(id) === "available"));
-      return selected.size === s.selected.size ? s : { selected };
-    }),
+  /**
+   * Keeps the selection in line with live seat statuses:
+   *  - someone else held or bought a seat this user had selected: drop it and flag it, so the user is
+   *    told instead of the seat silently vanishing;
+   *  - a flagged seat is back on sale (its holder released it): un-flag it so it can be picked again.
+   * Seats whose status is unknown (`statusOf` returns undefined) are left alone.
+   * @returns {string[]} the seats that were dropped
+   */
+  pruneUnavailable: (statusOf) => {
+    const s = get();
+    const taken = [...s.selected].filter((id) => {
+      const status = statusOf(id);
+      return status !== undefined && status !== "available";
+    });
+    const backOnSale = [...s.rejected].filter((id) => statusOf(id) === "available");
+    if (taken.length || backOnSale.length) {
+      const selected = new Set(s.selected);
+      taken.forEach((id) => selected.delete(id));
+      const rejected = new Set([...s.rejected, ...taken]);
+      backOnSale.forEach((id) => rejected.delete(id));
+      set({ selected, rejected });
+    }
+    return taken;
+  },
 
   clear: () => set({ selected: new Set(), rejected: new Set() }),
 }));

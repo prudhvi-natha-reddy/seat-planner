@@ -1,6 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { get, post, del, ApiError, hasSession } from "./client.js";
+import { reconnectSocket } from "./socket.js";
 import { clockOffset, remainingMs } from "../lib/clock.js";
+import { createSeatJournal, toSeatState } from "../lib/liveSeats.js";
 
 export const keys = {
   me: ["me"],
@@ -30,7 +32,10 @@ export function useAuthMutation(path) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body) => post(path, body),
-    onSuccess: (data) => qc.setQueryData(keys.me, data?.user ?? null),
+    onSuccess: (data) => {
+      qc.setQueryData(keys.me, data?.user ?? null);
+      reconnectSocket(); // the socket learns who we are only at its handshake
+    },
   });
 }
 
@@ -45,8 +50,21 @@ export const useEvents = (q, page) =>
 export const useEvent = (id) =>
   useQuery({ queryKey: keys.event(id), queryFn: () => get(`/events/${id}`), enabled: !!id });
 
+/** Live updates that arrive while a seats request is in flight (see lib/liveSeats.js). */
+export const seatJournal = createSeatJournal();
+
+async function fetchSeats(id) {
+  const mark = seatJournal.begin(id);
+  try {
+    return seatJournal.replay(id, mark, toSeatState(await get(`/events/${id}/seats`)));
+  } finally {
+    seatJournal.end(id);
+  }
+}
+
+/** { eventId, seats: layout (no status), status: Map<seatId, status> }. Kept live by useLiveSeats. */
 export const useSeats = (id) =>
-  useQuery({ queryKey: keys.seats(id), queryFn: () => get(`/events/${id}/seats`), enabled: !!id });
+  useQuery({ queryKey: keys.seats(id), queryFn: () => fetchSeats(id), enabled: !!id });
 
 /** Fetches an order and measures the browser-vs-server clock offset for the countdown. */
 async function fetchOrderWithClock(id) {

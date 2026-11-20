@@ -32,10 +32,32 @@ describe("selection store", () => {
     expect(store().rejected.size).toBe(0);
   });
 
-  it("prunes seats that are no longer available", () => {
-    ["a", "b"].forEach((id) => store().toggle(id));
-    store().pruneUnavailable((id) => (id === "a" ? "held" : "available"));
-    expect([...store().selected]).toEqual(["b"]);
+  it("drops seats someone else took and flags them; unknown seats are left alone", () => {
+    ["a", "b", "c"].forEach((id) => store().toggle(id));
+    const status = { a: "held", b: "available" }; // c: unknown (e.g. seats not loaded yet)
+    expect(store().pruneUnavailable((id) => status[id])).toEqual(["a"]);
+    expect([...store().selected]).toEqual(["b", "c"]);
+    expect([...store().rejected]).toEqual(["a"]); // drives the "Someone beat you to it" notice
+
+    status.b = "sold"; // a second loss adds to the flag instead of replacing it
+    expect(store().pruneUnavailable((id) => status[id])).toEqual(["b"]);
+    expect([...store().rejected].sort()).toEqual(["a", "b"]);
+  });
+
+  it("un-flags a taken seat once it is back on sale, so it can be picked again", () => {
+    store().toggle("a");
+    store().pruneUnavailable(() => "held");
+    expect([...store().rejected]).toEqual(["a"]);
+    store().pruneUnavailable(() => "available"); // the other buyer released it
+    expect(store().rejected.size).toBe(0);
+    expect(store().selected.size).toBe(0); // not re-selected behind the user's back
+  });
+
+  it("pruning with nothing taken changes nothing", () => {
+    store().toggle("a");
+    const before = store();
+    expect(store().pruneUnavailable(() => "available")).toEqual([]);
+    expect(store()).toBe(before); // no state update, so no re-render
   });
 
   it("switching events clears the selection", () => {
@@ -58,6 +80,22 @@ describe("seat status map", () => {
     expect(m.get("a")).toBe("available");
     expect(next.get("a")).toBe("held");
     expect(next.get("b")).toBe("sold");
+  });
+
+  it("returns the same map for a no-op update, and ignores seats it does not know", () => {
+    const m = buildStatusMap([{ seatId: "a", status: "held" }]);
+    expect(applyChanges(m, [{ seatId: "a", status: "held" }])).toBe(m);
+    expect(applyChanges(m, [{ seatId: "ghost", status: "held" }])).toBe(m);
+    expect(applyChanges(m, [{ seatId: "ghost", status: "held" }]).size).toBe(1);
+  });
+
+  it("a seat changed twice in one update ends at the last status", () => {
+    const m = buildStatusMap([{ seatId: "a", status: "available" }]);
+    const next = applyChanges(m, [
+      { seatId: "a", status: "held" },
+      { seatId: "a", status: "available" },
+    ]);
+    expect(next.get("a")).toBe("available");
   });
 
   it("only an available seat can display as selected", () => {

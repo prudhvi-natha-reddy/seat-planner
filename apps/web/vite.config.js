@@ -9,6 +9,12 @@ export default defineConfig({
     // Same-origin in dev: cookies and CSRF work without any CORS configuration.
     proxy: {
       "/api": { target: process.env.VITE_API_URL || "http://localhost:4000", changeOrigin: true },
+      // Live seat updates. ws: true also forwards the WebSocket upgrade, not just HTTP polling.
+      "/socket.io": {
+        target: process.env.VITE_API_URL || "http://localhost:4000",
+        changeOrigin: true,
+        ws: true,
+      },
     },
   },
   test: { environment: "node" },

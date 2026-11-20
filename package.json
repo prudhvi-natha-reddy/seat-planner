@@ -11,7 +11,8 @@
     "test": "pnpm -r --if-present test",
     "dev:web": "pnpm --filter @ticketing/web dev",
     "dev:api:memory": "pnpm --filter @ticketing/api dev:memory",
-    "screenshots": "node e2e/screenshots.mjs"
+    "screenshots": "node e2e/screenshots.mjs",
+    "e2e:realtime": "node e2e/realtime.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

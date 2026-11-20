@@ -173,7 +173,7 @@ export function SeatMapStep({ event, sections, locked, onNext }) {
           <SeatMap
             seats={seats}
             sections={sections}
-            statusMap={buildStatusMap(seats)}
+            statusMap={seatsQ.data.status}
             selected={NOTHING}
             rejected={NOTHING}
             focusSectionId={null}

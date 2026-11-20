@@ -48,6 +48,15 @@ function refreshOnce() {
   return refreshing;
 }
 
+/** For callers outside fetch (the socket): renews the access cookie. Resolves to success. */
+export async function refreshSession() {
+  try {
+    return (await refreshOnce()).res.ok;
+  } catch {
+    return false; // network error
+  }
+}
+
 export async function api(method, path, body, headers = {}) {
   let { res, json } = await raw(method, path, body, headers);
   if (res.status === 401 && !path.startsWith("/auth/") && hasSession()) {

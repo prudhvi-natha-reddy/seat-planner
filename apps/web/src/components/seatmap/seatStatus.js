@@ -1,6 +1,6 @@
 /**
- * Normalised seat state: Map<seatId, status>. A socket update (Phase 5) will change only the named
- * entries, so a seat component re-renders only when its own status changes.
+ * Normalised seat state: Map<seatId, status>. A live update changes only the named entries, so a
+ * seat component re-renders only when its own status changes.
  */
 export function buildStatusMap(seats) {
   const map = new Map();
@@ -8,11 +8,20 @@ export function buildStatusMap(seats) {
   return map;
 }
 
-/** Returns a NEW map with the changes applied (immutable update keeps React.memo effective). */
+/**
+ * Returns a NEW map with the changes applied (immutable update keeps React.memo effective), or the
+ * SAME map when nothing actually changed, so a no-op update re-renders nothing. Seats the map does
+ * not know are ignored: an update can never grow the map beyond the event's seats.
+ */
 export function applyChanges(map, changes) {
-  const next = new Map(map);
-  for (const { seatId, status } of changes) next.set(seatId, status);
-  return next;
+  let next = null;
+  for (const { seatId, status } of changes) {
+    const current = (next ?? map).get(seatId);
+    if (current === undefined || current === status) continue;
+    next ??= new Map(map);
+    next.set(seatId, status);
+  }
+  return next ?? map;
 }
 
 /** What the seat looks like to this user: server status unless they have it selected. */

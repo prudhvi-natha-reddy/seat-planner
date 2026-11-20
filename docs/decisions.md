@@ -171,3 +171,60 @@ Redis and Docker moved to the final phase so features and correctness come first
   open at full width with the stage on top.
 - **Bug fixed:** with "reduce motion" on, staggered list items stayed invisible for their animation
   delay (up to ~0.5 s). The reduced-motion rule now zeroes `animation-delay` too.
+
+## Phase 6: real time (single instance)
+
+Measured with `e2e/realtime.mjs` (two real browsers, local): a hold shows up in the other browser in
+about 300 ms and a release in about 230 ms, end to end (HTTP request, transaction, 100 ms batch window,
+render). The spec's bar is 1 s.
+
+- **The services did not change.** Since Phase 4 they emit seat changes on an in-process bus only after
+  the transaction commits. `modules/realtime` subscribes to that bus and forwards to Socket.io rooms:
+  `event:<id>` (everyone viewing the map) and `user:<id>` (private, for `hold:expired`).
+- **Batched broadcasts.** Changes are collected per event and sent every `REALTIME_BATCH_MS` (100 ms)
+  as one message, newest status per seat. Without it, a sweeper pass that expires 100 orders sends 100
+  messages to every viewer. A single timer is armed by the first change and cleared by the flush, so an
+  idle server runs no timers, and the buffer never holds more than one window.
+- **Messages are absolute states** ("seat X is held"), never deltas. Applying one twice is harmless,
+  which is what makes the resync and the replay below safe.
+- **Subscribe first, then read.** The join reply carries the current held/sold seats, read after the
+  socket joined the room: a change committed after the read is broadcast to the room, one before it is
+  in the read, so nothing falls in between. This is also the reconnect resync: a reconnected client
+  rejoins and gets a small status list instead of downloading the 2,000-seat layout again. (Planned
+  first as "refetch the snapshot on connect"; that doubled the seat download on every page load.)
+- **The snapshot race in the browser.** A live update can arrive while a seats request is in flight;
+  the older response would then overwrite it. While a request is in flight, live entries are also
+  journalled and replayed on top of the response (`lib/liveSeats.js`). The journal exists only while
+  a request is in flight.
+- **Layout and status are cached separately.** Live updates replace a `Map` of statuses and keep the
+  seat array's identity, so the map's layout work is never redone and only the changed `<Seat>`s
+  re-render. A no-op update returns the same map and renders nothing.
+- **Security:**
+  - Cross-site WebSocket hijacking: CORS does not cover WebSockets, so the handshake checks `Origin`
+    against `CORS_ORIGIN` itself. A missing Origin is allowed (non-browser clients have no victim's
+    cookies to borrow).
+  - Identity comes only from the access token at the handshake; clients cannot ask to join `user:`
+    rooms. An expired token connects anonymously and gets `auth:expired`; the browser refreshes once
+    (at most once a minute, so it cannot loop) and reconnects as itself.
+  - Joining an event room uses the same visibility rule as `GET /events/:id/seats`, one room per
+    socket, joins rate-limited per socket (each costs a DB read), messages capped at 4 KB (default 1 MB).
+  - A slow join overtaken by a newer one is cancelled (sequence number), so a socket never ends up in
+    a room it no longer wants.
+- **Shutdown order matters:** `io.close()` disconnects sockets and then closes the HTTP server.
+  `server.close()` alone would wait forever on open WebSockets and every deploy would hit the 10 s
+  force-exit.
+- **One socket per tab**, opened only while a live page is mounted, closed 5 s after the last one
+  unmounts (so event -> order page does not reconnect). Login/logout re-run the handshake.
+- **Seats taken from under you are announced:** a selected seat that someone else holds is removed
+  with the "Someone beat you to it" notice (it used to vanish silently), and un-flagged if it comes
+  back on sale.
+
+### Known gaps
+
+- **Expired holds look held for up to `HOLD_SWEEP_INTERVAL_MS` (5 s).** The seat is free at
+  `expiresAt` (holds and the snapshot already say so); viewers are told when the sweeper runs.
+- **Auth is checked at the handshake only.** After a logout on another device, an open socket stays
+  in the user's room until it reconnects. The only private message is `hold:expired` with an order id.
+- **Single instance.** Rooms live in one process. Phase 10 adds the Socket.io Redis adapter, so
+  `io.to(room).emit()` reaches sockets on every instance; nothing else changes.
+- **Connections per IP are not limited** in the app (Phase 9 / reverse proxy).

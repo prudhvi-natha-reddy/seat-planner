@@ -1,6 +1,7 @@
 import { Link, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useOrder, useSeats, useEvent, useReleaseHold, keys } from "../api/hooks.js";
+import { useHoldExpired } from "../api/live.js";
 import { useCountdown } from "../components/useCountdown.js";
 import { formatCountdown } from "../lib/clock.js";
 import { Skeleton, ErrorBox, Notice, Stamp } from "../components/ui.jsx";
@@ -36,6 +37,8 @@ export function OrderPage() {
   const eventQ = useEvent(order?.eventId);
   // Seat labels come from the event's snapshot (usually cached from the seat map already).
   const seatsQ = useSeats(order?.eventId);
+  // The server's "your hold expired" push flips the page at once (polling stays as the fallback).
+  useHoldExpired(id, order?.status === "PENDING");
 
   const msLeft = useCountdown(
     order?.status === "PENDING" ? order.holdExpiresAt : null,

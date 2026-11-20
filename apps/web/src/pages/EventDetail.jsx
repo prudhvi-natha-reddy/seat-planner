@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { MAX_SEATS_PER_ORDER } from "@ticketing/shared";
 import { useEvent, useSeats, useCreateHold, useMe } from "../api/hooks.js";
+import { useLiveSeats } from "../api/live.js";
 import { useSelection } from "../store/selection.js";
 import { SeatMap } from "../components/seatmap/SeatMap.jsx";
-import { buildStatusMap } from "../components/seatmap/seatStatus.js";
 import { useLatest } from "../components/seatmap/useLatest.js";
 import { Skeleton, ErrorBox, Empty, Notice, Perforation } from "../components/ui.jsx";
 import { IconArrowLeft, IconChevronUp, IconClose } from "../components/icons.jsx";
@@ -43,10 +43,26 @@ function HoldError({ error }) {
   }
   return <ErrorBox error={error} />;
 }
+const NO_SEATS = [];
+const NO_STATUS = new Map();
+
 const holdErrorShown = (error) =>
   !!error && !(error.code === "SEATS_UNAVAILABLE" && error.body?.error?.conflictingSeatIds?.length);
 
-function EventHeader({ ev, seatCount, tierCount }) {
+/** Shown while the live feed is connected: seats on this page change as other people pick them. */
+function LiveBadge() {
+  return (
+    <span
+      className="inline-flex animate-fade items-center gap-1.5 rounded-full border-2 border-ink bg-paper-light px-2.5 py-0.5 font-mono text-[0.7rem] font-semibold tracking-[0.14em] text-ink uppercase"
+      title="Seats update here the moment someone holds or releases them"
+    >
+      <span className="h-2 w-2 animate-urgent rounded-full bg-moss" aria-hidden="true" />
+      Live<span className="sr-only"> seat updates</span>
+    </span>
+  );
+}
+
+function EventHeader({ ev, seatCount, tierCount, live }) {
   const d = dateParts(ev.startsAt);
   return (
     <header className="mb-6 grid gap-5 sm:grid-cols-[1fr_auto] sm:items-end">
@@ -55,9 +71,12 @@ function EventHeader({ ev, seatCount, tierCount }) {
           <IconArrowLeft size={14} /> All shows
         </Link>
         <h1 className="headline mt-3 text-5xl break-words sm:text-7xl">{ev.title}</h1>
-        <p className="mt-3 text-ink-soft">
-          {ev.venue} · {seatCount.toLocaleString("en-IN")} seats · {tierCount} price tier
-          {tierCount === 1 ? "" : "s"}
+        <p className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-ink-soft">
+          <span>
+            {ev.venue} · {seatCount.toLocaleString("en-IN")} seats · {tierCount} price tier
+            {tierCount === 1 ? "" : "s"}
+          </span>
+          {live && <LiveBadge />}
         </p>
       </div>
       <time
@@ -241,6 +260,7 @@ export function EventDetail() {
   const { data: me } = useMe();
   const event = useEvent(id);
   const seatsQ = useSeats(id);
+  const live = useLiveSeats(id);
   const hold = useCreateHold(id);
   const { selected, rejected, toggle, setEvent, rejectSeats, pruneUnavailable, clear } =
     useSelection();
@@ -250,17 +270,28 @@ export function EventDetail() {
   const noticeTimer = useRef(0);
   /** Idempotency key for the current hold attempt; see lib/idempotency.js. */
   const attemptRef = useRef(null);
+  /** Seats this user's own hold request covers: seeing them turn "held" is not a loss. */
+  const holdingRef = useRef(new Set());
 
   useEffect(() => setEvent(id), [id, setEvent]);
   useEffect(() => () => clearTimeout(noticeTimer.current), []);
 
-  const seats = useMemo(() => seatsQ.data?.seats ?? [], [seatsQ.data]);
+  // Layout and status are separate in the cache: a live update changes `statusMap` only, and `seats`
+  // keeps its identity, so the map's layout is never recomputed (see lib/liveSeats.js).
+  const seats = seatsQ.data?.seats ?? NO_SEATS;
+  const statusMap = seatsQ.data?.status ?? NO_STATUS;
   const sections = useMemo(() => event.data?.sections ?? [], [event.data]);
-  const statusMap = useMemo(() => buildStatusMap(seats), [seats]);
-  // If a refetch shows a selected seat is now held/sold, drop it silently.
+  // Someone else just held or bought a seat this user picked: take it out and say so.
   useEffect(() => {
-    if (seats.length) pruneUnavailable((sid) => statusMap.get(sid));
-  }, [statusMap, seats.length, pruneUnavailable]);
+    const taken = pruneUnavailable((sid) =>
+      holdingRef.current.has(sid) ? "available" : statusMap.get(sid),
+    );
+    if (taken.length) {
+      setAnnouncement(
+        `${taken.length} of your seats ${taken.length === 1 ? "was" : "were"} just taken by someone else.`,
+      );
+    }
+  }, [statusMap, pruneUnavailable]);
 
   const sectionsById = useMemo(() => new Map(sections.map((s) => [s._id, s])), [sections]);
   const seatsById = useMemo(() => new Map(seats.map((s) => [s.seatId, s])), [seats]);
@@ -311,6 +342,7 @@ export function EventDetail() {
   const onHold = () => {
     const seatIds = [...selected];
     attemptRef.current = keyForSelection(attemptRef.current, seatIds);
+    holdingRef.current = new Set(seatIds);
     hold.mutate(
       { seatIds, idempotencyKey: attemptRef.current.key },
       {
@@ -320,6 +352,7 @@ export function EventDetail() {
           nav(`/orders/${order._id}`);
         },
         onError: (err) => {
+          holdingRef.current = new Set();
           // A definite answer (4xx) ends this attempt; a network error or 5xx keeps the key, so
           // pressing the button again is a safe retry rather than a second order.
           if (err.status && err.status < 500) attemptRef.current = null;
@@ -371,7 +404,7 @@ export function EventDetail() {
       <p className="sr-only" role="status" aria-live="polite">
         {announcement}
       </p>
-      <EventHeader ev={ev} seatCount={seats.length} tierCount={sections.length} />
+      <EventHeader ev={ev} seatCount={seats.length} tierCount={sections.length} live={live} />
       <SectionChips
         sections={sections}
         availability={availability}
