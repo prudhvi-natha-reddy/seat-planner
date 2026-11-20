@@ -95,3 +95,30 @@ export const TICKET_STATUSES = ["VALID", "USED", "CANCELLED"];
 export const idempotencyKeySchema = z
   .string()
   .regex(/^[A-Za-z0-9_-]{8,128}$/, "Idempotency-Key must be 8-128 characters of A-Z a-z 0-9 _ -");
+
+// ---- Organizer tools (Phase 5) ----
+
+export { generateSeats, rowLabel, SEAT_SPACING, SECTION_GAP } from "./seatMap.js";
+
+/**
+ * Tier colours offered in the organizer UI: muted, print-like, and distinct from the seat-status
+ * colours (ink = selected, hatched beige = held, grey = sold). The API still accepts any hex colour.
+ */
+export const SECTION_COLORS = [
+  { name: "Tomato", hex: "#e5432b" },
+  { name: "Mustard", hex: "#edb230" },
+  { name: "Sage", hex: "#5f8f72" },
+  { name: "Clay", hex: "#c47a52" },
+  { name: "Slate", hex: "#5e7387" },
+  { name: "Rose", hex: "#d98c8c" },
+];
+
+export const MAX_STAFF_PER_EVENT = 50;
+
+export const sectionUpdateSchema = sectionCreateSchema
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, "Nothing to update");
+
+export const staffAssignSchema = z.object({
+  email: z.string().trim().toLowerCase().email().max(254),
+});

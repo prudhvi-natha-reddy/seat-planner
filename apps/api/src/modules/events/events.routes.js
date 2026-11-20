@@ -3,6 +3,7 @@ import {
   eventCreateSchema,
   eventUpdateSchema,
   sectionCreateSchema,
+  sectionUpdateSchema,
   seatMapSchema,
   eventListQuerySchema,
 } from "@ticketing/shared";
@@ -47,6 +48,15 @@ export function createEventsRouter({ env }) {
   );
 
   // ---- organizer (owner only) ----
+  router.get(
+    "/me/events",
+    ...organizer,
+    wrap(async (req, res) => {
+      const { page, limit } = eventListQuerySchema.parse(req.query);
+      res.json(await eventsService.listOwn(req.user, { page, limit }));
+    }),
+  );
+
   router.post(
     "/events",
     ...organizer,
@@ -73,6 +83,27 @@ export function createEventsRouter({ env }) {
     wrap(async (req, res) => {
       const event = await eventsService.getOwnedEvent(req.params.id, req.user);
       res.status(201).json({ section: await eventsService.addSection(event, req.body) });
+    }),
+  );
+
+  router.patch(
+    "/events/:id/sections/:sectionId",
+    ...organizer,
+    validate(sectionUpdateSchema),
+    wrap(async (req, res) => {
+      const event = await eventsService.getOwnedEvent(req.params.id, req.user);
+      const section = await eventsService.updateSection(event, req.params.sectionId, req.body);
+      res.json({ section });
+    }),
+  );
+
+  router.delete(
+    "/events/:id/sections/:sectionId",
+    ...organizer,
+    wrap(async (req, res) => {
+      const event = await eventsService.getOwnedEvent(req.params.id, req.user);
+      await eventsService.deleteSection(event, req.params.sectionId);
+      res.status(204).end();
     }),
   );
 

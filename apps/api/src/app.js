@@ -8,6 +8,7 @@ import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import { createEventsRouter } from "./modules/events/events.routes.js";
 import { createOrdersRouter } from "./modules/orders/orders.routes.js";
 import { createHoldsRouter } from "./modules/holds/holds.routes.js";
+import { createStaffRouter } from "./modules/staff/staff.routes.js";
 import { createRateLimiter } from "./lib/rateLimiter.js";
 import { csrfProtection } from "./middleware/csrf.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
@@ -58,6 +59,7 @@ export function createApp({ env, redis = null }) {
   api.use(createAuthRouter({ env, authService: createAuthService(env), limiters }));
   api.use(createEventsRouter({ env }));
   api.use(createHoldsRouter({ env, limiters }));
+  api.use(createStaffRouter({ env }));
   api.use(createOrdersRouter({ env }));
   app.use("/api/v1", api);
 

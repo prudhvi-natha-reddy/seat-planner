@@ -9,6 +9,10 @@ import { User } from "../modules/auth/user.model.js";
 import { Event } from "../modules/events/event.model.js";
 import { Section } from "../modules/events/section.model.js";
 import { Seat } from "../modules/seats/seat.model.js";
+import { SeatHold } from "../modules/holds/seatHold.model.js";
+import { Order } from "../modules/orders/order.model.js";
+import { Ticket } from "../modules/tickets/ticket.model.js";
+import { EventStaff } from "../modules/staff/eventStaff.model.js";
 import { eventsService } from "../modules/events/events.service.js";
 
 // Fixed, public demo credentials. Never reuse this password anywhere real.
@@ -17,27 +21,36 @@ export const DEMO_ORGANIZER = {
   password: "demo-password-123",
   name: "Demo Organizer",
 };
+export const DEMO_STAFF = {
+  email: "staff@demo.test",
+  password: "demo-password-123",
+  name: "Demo Gate Staff",
+};
 export const DEMO_EVENT_TITLE = "Demo Concert: Live at the Arena";
 
 const DAY = 86_400_000;
 
+async function ensureUser({ email, password, name }, role) {
+  const existing = await User.findOne({ email });
+  if (existing) return existing;
+  return User.create({ email, name, role, passwordHash: await argon2.hash(password) });
+}
+
 export async function seedDemoEvent() {
-  let organizer = await User.findOne({ email: DEMO_ORGANIZER.email });
-  if (!organizer) {
-    organizer = await User.create({
-      email: DEMO_ORGANIZER.email,
-      name: DEMO_ORGANIZER.name,
-      role: "organizer",
-      passwordHash: await argon2.hash(DEMO_ORGANIZER.password),
-    });
-  }
+  const organizer = await ensureUser(DEMO_ORGANIZER, "organizer");
+  const staff = await ensureUser(DEMO_STAFF, "staff");
 
   // Reset: remove any previous demo event and everything hanging off it.
   const old = await Event.find({ organizerId: organizer._id, title: DEMO_EVENT_TITLE });
   const oldIds = old.map((e) => e._id);
+  const byEvent = { eventId: { $in: oldIds } };
   await Promise.all([
-    Seat.deleteMany({ eventId: { $in: oldIds } }),
-    Section.deleteMany({ eventId: { $in: oldIds } }),
+    Seat.deleteMany(byEvent),
+    Section.deleteMany(byEvent),
+    SeatHold.deleteMany(byEvent),
+    Order.deleteMany(byEvent),
+    Ticket.deleteMany(byEvent),
+    EventStaff.deleteMany(byEvent),
     Event.deleteMany({ _id: { $in: oldIds } }),
   ]);
 
@@ -51,12 +64,23 @@ export async function seedDemoEvent() {
     salesCloseAt: new Date(now + 29 * DAY),
   });
 
-  // Prices in paise: Rs 5000, 2500, 1000.
-  const [vip, standard, economy] = await Promise.all([
-    eventsService.addSection(event, { name: "VIP", priceCents: 500_000, color: "#e5432b" }),
-    eventsService.addSection(event, { name: "Standard", priceCents: 250_000, color: "#edb230" }),
-    eventsService.addSection(event, { name: "Economy", priceCents: 100_000, color: "#5f8f72" }),
-  ]);
+  // Prices in paise: Rs 5000, 2500, 1000. Sequential so the tiers keep this order (they are listed
+  // by creation time; parallel inserts could share a timestamp and come back shuffled).
+  const vip = await eventsService.addSection(event, {
+    name: "VIP",
+    priceCents: 500_000,
+    color: "#e5432b",
+  });
+  const standard = await eventsService.addSection(event, {
+    name: "Standard",
+    priceCents: 250_000,
+    color: "#edb230",
+  });
+  const economy = await eventsService.addSection(event, {
+    name: "Economy",
+    priceCents: 100_000,
+    color: "#5f8f72",
+  });
 
   // 10x20 + 30x30 + 30x30 = 200 + 900 + 900 = 2,000 seats
   await eventsService.generateSeatMap(event, {
@@ -66,6 +90,8 @@ export async function seedDemoEvent() {
       { sectionId: String(economy._id), rows: 30, seatsPerRow: 30 },
     ],
   });
+  // The demo gate account can scan this event from day one (Phase 8 scanner).
+  await EventStaff.create({ eventId: event._id, staffId: staff._id, assignedBy: organizer._id });
   return eventsService.publish(event);
 }
 
@@ -75,7 +101,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await connectDb(env.MONGO_URI);
   const event = await seedDemoEvent();
   console.log(
-    `Seeded "${event.title}" (${event._id}). Organizer login: ${DEMO_ORGANIZER.email} / ${DEMO_ORGANIZER.password}`,
+    `Seeded "${event.title}" (${event._id}). Logins (password ${DEMO_ORGANIZER.password}): ` +
+      `organizer ${DEMO_ORGANIZER.email}, staff ${DEMO_STAFF.email}`,
   );
   await disconnectDb();
 }

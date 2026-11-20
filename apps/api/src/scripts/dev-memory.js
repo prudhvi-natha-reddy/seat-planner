@@ -7,7 +7,7 @@ import { connectDb, disconnectDb } from "../lib/db.js";
 import { createApp } from "../app.js";
 import { logger } from "../lib/logger.js";
 import { startHoldSweeper } from "../modules/holds/holdSweeper.js";
-import { seedDemoEvent, DEMO_ORGANIZER } from "./seed.js";
+import { seedDemoEvent, DEMO_ORGANIZER, DEMO_STAFF } from "./seed.js";
 
 const replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
 const env = loadEnv({
@@ -21,7 +21,8 @@ const sweeper = startHoldSweeper({ intervalMs: env.HOLD_SWEEP_INTERVAL_MS });
 const server = createApp({ env }).listen(env.PORT, () => {
   logger.info(`api (in-memory mongo) on :${env.PORT}`);
   logger.info(
-    `demo event ${event._id}; organizer ${DEMO_ORGANIZER.email} / ${DEMO_ORGANIZER.password}`,
+    `demo event ${event._id}; logins (password ${DEMO_ORGANIZER.password}): ` +
+      `organizer ${DEMO_ORGANIZER.email}, staff ${DEMO_STAFF.email}`,
   );
 });
 

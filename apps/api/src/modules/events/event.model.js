@@ -15,6 +15,7 @@ const eventSchema = new mongoose.Schema(
   { timestamps: true },
 );
 eventSchema.index({ status: 1, startsAt: 1 });
-eventSchema.index({ organizerId: 1 });
+// "My events, newest first" for organizers.
+eventSchema.index({ organizerId: 1, createdAt: -1 });
 
 export const Event = mongoose.model("Event", eventSchema);
