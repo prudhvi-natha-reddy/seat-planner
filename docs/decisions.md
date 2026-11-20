@@ -51,3 +51,22 @@
   every seat is keyboard focusable with an `aria-label` naming row, number and status.
 - **`dev:memory` script** runs the API on `mongodb-memory-server` so the UI can be tried without Docker.
   It stubs Redis, so it only serves Phases 1-3.
+
+## Revised roadmap (2026-11-20)
+
+Redis and Docker moved to the final phase so features and correctness come first.
+
+- **Correctness no longer depends on Redis.** Seat holds live in a MongoDB `seatHolds` collection with
+  a unique `{ eventId, seatId }` index. A multi-seat hold inserts all its documents in one transaction;
+  a duplicate-key error aborts it, so a request gets all its seats or none. Because every API instance
+  shares the database, this is correct across instances, not just within one process.
+- **Expiry does not trust the TTL index for timing.** Mongo's TTL monitor runs about once a minute, so
+  a hold counts as expired as soon as `expiresAt` passes (checked in queries). An in-process sweeper
+  marks orders `EXPIRED` and removes holds; the TTL index is only a backstop.
+- **Redis returns at the end as a fast path**, rejecting most conflicts before they reach MongoDB, with
+  MongoDB still the guarantee. The k6 tests will measure what it actually buys.
+- **Known gaps until the Redis phase** (written down so they are not forgotten):
+  - Rate limits are in memory, so they are per instance. With two instances an attacker gets 2x.
+  - The expiry sweeper runs in every API process. That is safe (each expiry is a conditional update,
+    so only one process wins) but does duplicate work.
+  - Socket.io runs on one instance; broadcasts do not cross instances.
