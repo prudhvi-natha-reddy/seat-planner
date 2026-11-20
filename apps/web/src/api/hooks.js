@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { get, post, ApiError } from "./client.js";
+import { get, post, del, ApiError } from "./client.js";
+import { clockOffset, remainingMs } from "../lib/clock.js";
 
 export const keys = {
   me: ["me"],
@@ -42,16 +43,47 @@ export const useEvent = (id) =>
   useQuery({ queryKey: keys.event(id), queryFn: () => get(`/events/${id}`) });
 
 export const useSeats = (id) =>
-  useQuery({ queryKey: keys.seats(id), queryFn: () => get(`/events/${id}/seats`) });
+  useQuery({ queryKey: keys.seats(id), queryFn: () => get(`/events/${id}/seats`), enabled: !!id });
+
+/** Fetches an order and measures the browser-vs-server clock offset for the countdown. */
+async function fetchOrderWithClock(id) {
+  const sentAt = Date.now();
+  const data = await get(`/orders/${id}`);
+  return { ...data, clockOffsetMs: clockOffset(data.serverNow, sentAt, Date.now()) };
+}
+
+/** While a PENDING order's time is up but the server has not marked it EXPIRED yet, poll every 2 s. */
+const pollWhileExpiring = (query) => {
+  const d = query.state.data;
+  return d?.order.status === "PENDING" && remainingMs(d.order.holdExpiresAt, d.clockOffsetMs) === 0
+    ? 2000
+    : false;
+};
 
 export const useOrder = (id) =>
-  useQuery({ queryKey: keys.order(id), queryFn: () => get(`/orders/${id}`) });
+  useQuery({
+    queryKey: keys.order(id),
+    queryFn: () => fetchOrderWithClock(id),
+    refetchInterval: pollWhileExpiring,
+  });
 
 export function useCreateHold(eventId) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (seatIds) => post(`/events/${eventId}/holds`, { seatIds }),
+    mutationFn: ({ seatIds, idempotencyKey }) =>
+      post(`/events/${eventId}/holds`, { seatIds }, { "Idempotency-Key": idempotencyKey }),
     // Whatever happened, the seat snapshot may have changed.
     onSettled: () => qc.invalidateQueries({ queryKey: keys.seats(eventId) }),
+  });
+}
+
+export function useReleaseHold(orderId, eventId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => del(`/orders/${orderId}/hold`),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: keys.order(orderId) });
+      if (eventId) qc.invalidateQueries({ queryKey: keys.seats(eventId) });
+    },
   });
 }

@@ -2,15 +2,16 @@
 
 Real-time MERN ticketing platform: exactly one buyer wins each seat. (Full README in Phase 8.)
 
-## Quick start without Docker (Phases 1-3)
+## Quick start without Docker
 
 ```bash
 pnpm install
-pnpm dev:api:memory   # API on :4000 with an in-memory MongoDB replica set, demo event seeded
+pnpm dev:api:memory   # API on :4000, in-memory MongoDB replica set, demo event seeded, hold sweeper
 pnpm dev:web          # Vite on :5173, proxies /api to the API
 ```
 
-Open http://localhost:5173, register a buyer, open the demo event, pick seats, hold them.
+Open http://localhost:5173, register a buyer, open the demo event, pick seats, hold them. The order
+page shows a 5-minute countdown and a release button; expired holds free their seats automatically.
 Demo organizer login: `organizer@demo.test` / `demo-password-123`.
 
 ## Run with Docker

@@ -70,3 +70,56 @@ Redis and Docker moved to the final phase so features and correctness come first
   - The expiry sweeper runs in every API process. That is safe (each expiry is a conditional update,
     so only one process wins) but does duplicate work.
   - Socket.io runs on one instance; broadcasts do not cross instances.
+
+## Phase 4: holds and concurrency (MongoDB)
+
+- **The unique index is the guarantee, not the "is it taken?" check.** Each held seat is a
+  `seatHolds` document with a unique `{ eventId, seatId }` index; a multi-seat hold inserts them all
+  in one transaction, so a request gets every seat or none. Verified by mutation: with the index made
+  non-unique, the 100-parallel test saw **100 of 100** requests win the same seat. The in-transaction
+  pre-check could not stop it, because each transaction reads its own snapshot taken before the
+  others committed (snapshot isolation). The pre-check stays only to report exact conflicting seats.
+- **What happens in a race:** two transactions inserting the same key: one commits, the other gets a
+  WriteConflict, which `withTransaction` retries; the retry sees the committed hold and fails with a 409. Because the body can re-run, side effects (event emits) happen only after commit.
+- **Holds are separate documents, not a status field on seats.** Seat documents stay immutable (the
+  static map), cleanup is a TTL index, and the model mirrors Redis's one-key-per-seat design, so the
+  Redis phase maps onto it one-to-one.
+- **Expiry needs no job to be correct.** A hold is free the moment `expiresAt` passes; every read and
+  the next acquirer check that. The sweeper (every 5 s) only marks orders `EXPIRED`, deletes their
+  holds and broadcasts. It deletes by `orderId` (compare-and-delete), so if someone re-held a seat
+  after expiry, their hold survives. Two sweepers racing expire each order once (conditional update).
+- **One active hold per user per event** is a partial unique index on orders
+  (`status in [PENDING, PAYMENT_IN_PROGRESS]`), so even parallel requests from one user cannot get two.
+  A user's own expired-but-unswept order is expired inside the next hold's transaction so it never
+  blocks them.
+- **Idempotency keys** are scoped per user. A replay returns the original order with
+  `Idempotent-Replayed: true`; the same key with different seats or event is a 422 (a client bug, not
+  a retry). A retry racing its own original loses on a unique index, then finds and returns the
+  original. The web client keeps one key per hold attempt and only drops it on a definite answer,
+  so retrying after a network error is safe.
+- **Bug fixed from Phase 3:** the `{ userId, idempotencyKey }` index was `sparse`. A compound sparse
+  index still indexes documents that have any of its fields, and every order has `userId`, so a
+  user's second order without a key collided on `{ userId, null }`. Now a partial index on
+  `idempotencyKey: { $type: "string" }`, with a regression test.
+- **Indexes are built before the server accepts traffic** (`ensureIndexes()` in `connectDb`). If a
+  burst arrived while Mongoose was still building the unique index in the background, double holds
+  would be possible.
+- **Rate limiter: sliding-window counter in memory.** Three numbers per key, pruned on the request
+  path (no timers), hard cap on keys. Login/register share a per-IP budget; login also has a
+  per-email budget (slows guessing one account from many IPs; trade-off: someone can delay a victim's
+  login for up to a minute). Holds: per user and per IP, counted before validation. The per-IP budget
+  for holds is generous (300/min) because many real buyers can share one NAT'd IP.
+- **`TRUST_PROXY`** defaults to off: trusting `X-Forwarded-For` without a proxy in front would let
+  anyone fake their IP and dodge per-IP limits. A test checks that spoofing does not help.
+- **Countdown uses server time.** Responses carry `serverNow`; the browser estimates its clock offset
+  from the request midpoint, so a wrong device clock cannot show the wrong time left.
+
+### Known gaps (tracked for later phases)
+
+- **Hold squatting:** a bot can re-hold the same seats right after each expiry. Phase 8 (anti-fraud)
+  should add a per-user cool-down on recently held seats and purchase caps.
+- **Clock skew between API instances:** `expiresAt` is computed from the API server's clock. Small
+  skew between instances only shifts expiry by that skew; NTP keeps it negligible.
+- **Payment vs expiry (Phase 7):** ticket issuance must check the order still owns valid holds in the
+  same transaction that writes tickets; the live-ticket unique index is the last line if anything slips.
+- **Rate limits and the sweeper are per process** until Redis (see "Revised roadmap").

@@ -2,7 +2,8 @@
  * Thin fetch wrapper. Three jobs:
  *  1. always send cookies (the session lives in httpOnly cookies);
  *  2. copy the readable csrf_token cookie into the X-CSRF-Token header (double-submit CSRF);
- *  3. on 401, try one silent /auth/refresh and replay the request once.
+ *  3. on 401, try one silent /auth/refresh and replay the request once (same headers, so a hold's
+ *     Idempotency-Key is reused and the replay cannot create a second order).
  */
 export class ApiError extends Error {
   constructor(status, body) {
@@ -19,8 +20,8 @@ const readCookie = (name) =>
     .find((c) => c.startsWith(`${name}=`))
     ?.slice(name.length + 1);
 
-async function raw(method, path, body) {
-  const headers = { Accept: "application/json" };
+async function raw(method, path, body, extraHeaders) {
+  const headers = { Accept: "application/json", ...extraHeaders };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET") headers["X-CSRF-Token"] = readCookie("csrf_token") ?? "";
   const res = await fetch(`/api/v1${path}`, {
@@ -40,15 +41,16 @@ function refreshOnce() {
   return refreshing;
 }
 
-export async function api(method, path, body) {
-  let { res, json } = await raw(method, path, body);
+export async function api(method, path, body, headers = {}) {
+  let { res, json } = await raw(method, path, body, headers);
   if (res.status === 401 && !path.startsWith("/auth/")) {
     const r = await refreshOnce();
-    if (r.res.ok) ({ res, json } = await raw(method, path, body));
+    if (r.res.ok) ({ res, json } = await raw(method, path, body, headers));
   }
   if (!res.ok) throw new ApiError(res.status, json);
   return json;
 }
 
 export const get = (path) => api("GET", path);
-export const post = (path, body) => api("POST", path, body);
+export const post = (path, body, headers) => api("POST", path, body, headers);
+export const del = (path) => api("DELETE", path);
