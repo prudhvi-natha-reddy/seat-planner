@@ -186,11 +186,20 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
 > from MongoDB constraints first; Redis is added last as a measured speed layer. Phases 1-3 are done.
 > See `docs/decisions.md` ("Revised roadmap") for the reasoning and the known gaps until Redis lands.
 
+> **Roles (agreed 2026-11-20).**
+>
+> | Role | Responsibilities |
+> | --- | --- |
+> | Buyer | Public sign-up. Browse, hold, release, pay; own orders and tickets only. |
+> | Organizer | Granted by an admin (via an approved application). Runs **own** events: create/edit, tiers, seat map, publish, analytics; assigns staff to own events. |
+> | Staff | Created by an admin, assigned per event by its organizer. Scans tickets for assigned events only; sees their scan history. |
+> | Admin | Approves organizers, manages roles (only admins grant admin), support actions on any order, platform stats. Does not buy tickets. All actions audit-logged. |
+
 4. **Holds and concurrency (MongoDB):** `seatHolds` collection with a unique `{ eventId, seatId }` index, all-or-nothing multi-seat hold in one transaction, expiry by `expiresAt` + in-process sweeper (TTL index as backstop), idempotency keys, one-hold-per-user rule, release endpoint, unique partial index on live tickets, in-memory rate limits (per instance, documented gap), countdown on the order page, all concurrency integration tests. _Done when:_ the 100-parallel-holds test passes (exactly 1 winner) and expired holds free themselves.
-5. **Organizer UI:** My events, create/edit event, sections, seat-map generator, publish. _Done when:_ an organizer can build and publish an event entirely from the UI.
+5. **Organizer UI + event staff:** My events, create/edit event, sections, seat-map generator, publish. Organizers assign and remove staff for **their own** events (`eventStaff` assignments); staff see only their assigned events. _Done when:_ an organizer can build and publish an event and assign staff to it entirely from the UI.
 6. **Real time (single instance):** Socket.io rooms, batched broadcasts, reconnect resync, private `hold:expired`. _Done when:_ two browsers see each other's holds in under a second.
 7. **Payments and tickets:** Razorpay test checkout, webhook signature + idempotency, PAID transaction, expiry-vs-payment rules with refunds, HMAC QR tickets, email, My tickets. _Done when:_ duplicate webhooks create one set of tickets and late payments re-acquire or refund.
-8. **Gate, analytics, anti-fraud:** scanner page + scan log, organizer analytics, purchase caps. _Done when:_ double scan gives `ALREADY_USED` and analytics totals match the data.
+8. **Gate, analytics, anti-fraud, admin:** scanner page + scan log (staff can scan only events they are assigned to; other events give `WRONG_EVENT`), organizer analytics, purchase caps. Admin page: approve "apply to organize" requests, manage roles (only admins grant admin), support actions on any order (view, cancel/refund, release a stuck hold). Admins no longer buy tickets (support powers instead of the blanket bypass). Every role change and support action is written to an `auditLogs` collection. _Done when:_ double scan gives `ALREADY_USED`, an unassigned staff member gets `WRONG_EVENT`, analytics totals match the data, and every admin action appears in the audit log.
 9. **Hardening pass:** security, performance and memory review (indexes, `.lean()`, projections, bounded inputs, no leaked timers/listeners/sockets on shutdown, graceful shutdown). _Done when:_ review findings are fixed and covered by tests.
 10. **Redis, Docker and ship:** Redis Lua hold fast path in front of the Mongo guarantee, BullMQ expiry, `@socket.io/redis-adapter`, shared Redis rate limits, `sold` set, two api instances, Docker Compose verified, CI green, k6 tests (including the `naive-booking` comparison), metrics, Sentry, production deploy with HTTPS, full README. _Done when:_ the public URL works, two api instances share holds/rate limits/sockets, and a stranger can run the project from the README.
 
