@@ -27,6 +27,10 @@ const schema = z.object({
   RATE_LIMIT_LOGIN_PER_EMAIL: perMinute(10),
   RATE_LIMIT_HOLDS_PER_USER: perMinute(20),
   RATE_LIMIT_HOLDS_PER_IP: perMinute(300),
+  /** Seat changes are collected for this long, then sent to viewers as one message per event. */
+  REALTIME_BATCH_MS: z.coerce.number().int().min(10).max(1000).default(100),
+  /** Room joins per socket per minute (each join reads the event from the database). */
+  RATE_LIMIT_SOCKET_JOINS: perMinute(30),
 });
 
 /** Validate config once at startup so a missing variable fails fast, not at first use. */

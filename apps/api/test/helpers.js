@@ -17,6 +17,8 @@ const TEST_ENV = {
 };
 
 export const env = loadEnv(TEST_ENV);
+/** Test env with overrides, e.g. low rate limits. */
+export const makeEnv = (overrides = {}) => loadEnv({ ...TEST_ENV, ...overrides });
 
 let replSet;
 

@@ -7,7 +7,7 @@ import { Ticket } from "../tickets/ticket.model.js";
  * held = an unexpired hold document; sold = a live ticket (sold wins if both somehow exist).
  * @returns {Promise<Map<string, "held" | "sold">>}
  */
-async function loadSeatStatuses(eventId, now = new Date()) {
+export async function loadSeatStatuses(eventId, now = new Date()) {
   const [holds, tickets] = await Promise.all([
     SeatHold.find({ eventId, expiresAt: { $gt: now } }, { seatId: 1, _id: 0 }).lean(),
     Ticket.find({ eventId, isLive: true }, { seatId: 1, _id: 0 }).lean(),
