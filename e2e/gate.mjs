@@ -12,6 +12,7 @@
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { watchCsp, cspSummary } from "./csp.mjs";
 import { signTicketPayload } from "../apps/api/src/lib/hmac.js";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:5173";
@@ -28,6 +29,7 @@ const browser = await chromium.launch();
 
 async function open(name, viewport = { width: 1280, height: 860 }) {
   const context = await browser.newContext({ viewport });
+  await watchCsp(context, { base: BASE, name, problems });
   const page = await context.newPage();
   page.on("console", (m) => {
     if (m.type() === "error" && (m.location().url ?? "").startsWith(BASE))
@@ -142,6 +144,7 @@ check((await recent.count()) >= 3, "recent scans does not list the three scans")
 console.log(`recent scans lists ${await recent.count()} entries`);
 
 await browser.close();
+console.log(cspSummary());
 if (problems.length) {
   console.error(`\n${problems.length} problem(s):\n${problems.join("\n")}`);
   process.exit(1);

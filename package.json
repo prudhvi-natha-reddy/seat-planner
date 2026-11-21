@@ -11,6 +11,7 @@
     "test": "pnpm -r --if-present test",
     "dev:web": "pnpm --filter @ticketing/web dev",
     "dev:api:memory": "pnpm --filter @ticketing/api dev:memory",
+    "preview:web": "pnpm --filter @ticketing/web build && pnpm --filter @ticketing/web preview",
     "screenshots": "node e2e/screenshots.mjs",
     "e2e:realtime": "node e2e/realtime.mjs",
     "e2e:purchase": "node e2e/purchase.mjs",

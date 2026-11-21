@@ -4,6 +4,8 @@ import { seatEvents } from "../../lib/seatEvents.js";
 import { createRateLimiter } from "../../lib/rateLimiter.js";
 import { logger } from "../../lib/logger.js";
 import { readAccessToken, verifyAccessToken } from "../../middleware/auth.js";
+import { createClientIp } from "../../lib/clientIp.js";
+import { liveSessionUser } from "../auth/auth.service.js";
 import { eventsService } from "../events/events.service.js";
 import { loadSeatStatuses } from "../seats/seats.service.js";
 import { createSeatBatcher } from "./batcher.js";
@@ -29,6 +31,12 @@ const MAX_MESSAGE_BYTES = 4096;
  *                     "order:updated" { orderId, status }                         (private room)
  *                     "auth:expired"   the cookie's access token had expired; refresh and reconnect
  *
+ * Connections follow the session. The handshake checks the token AND the database: the session must
+ * still be open, and the role is the account's current one. Logout, a role change or an ended session
+ * closes every connection the user has (all tabs, all devices); the browser reconnects at once and
+ * that handshake decides afresh (its own session if it still has one, anonymous otherwise).
+ * At most SOCKET_MAX_CONNECTIONS_PER_IP connections are open per client IP.
+ *
  * Single instance for now: rooms live in this process's memory. Several instances need the Redis
  * adapter (Phase 10), which makes io.to(room).emit() reach sockets on every instance; nothing else
  * here changes.
@@ -38,6 +46,9 @@ const MAX_MESSAGE_BYTES = 4096;
  */
 export function attachRealtime(httpServer, { env, bus = seatEvents }) {
   const allowedOrigins = env.CORS_ORIGIN.split(",").map((o) => o.trim());
+  const clientIp = createClientIp(env.TRUST_PROXY);
+  /** Open connections per client IP. An entry is removed when its count drops to zero. */
+  const perIp = new Map();
 
   const io = new Server(httpServer, {
     serveClient: false,
@@ -51,24 +62,89 @@ export function attachRealtime(httpServer, { env, bus = seatEvents }) {
      */
     allowRequest: (req, callback) => {
       const origin = req.headers.origin;
-      callback(null, !origin || allowedOrigins.includes(origin));
+      if (origin && !allowedOrigins.includes(origin)) return callback("ORIGIN_NOT_ALLOWED", false);
+      // Only a new connection's first request counts; later polls and the upgrade carry its `sid`.
+      const isNew = !new URL(req.url, "http://x").searchParams.has("sid");
+      if (isNew && (perIp.get(clientIp(req)) ?? 0) >= env.SOCKET_MAX_CONNECTIONS_PER_IP) {
+        return callback("TOO_MANY_CONNECTIONS", false);
+      }
+      callback(null, true);
     },
   });
 
-  // Identity is decided once, at the handshake, from the same token HTTP routes use.
-  io.use((socket, next) => {
+  // Counted per transport connection (one per browser tab), released when it closes. The check above
+  // and this count run in the same tick for a handshake, so simultaneous handshakes cannot overshoot.
+  io.engine.on("connection", (conn) => {
+    const ip = clientIp(conn.request);
+    perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
+    conn.once("close", () => {
+      const left = perIp.get(ip) - 1;
+      if (left > 0) perIp.set(ip, left);
+      else perIp.delete(ip);
+    });
+  });
+
+  /**
+   * Handshakes still being checked, per user: how many, and a generation bumped by every revocation.
+   * A logout that commits while a handshake is reading the database would otherwise be missed: the
+   * revocation closes the sockets in the user's room, and this socket has not joined it yet. So the
+   * connection handler compares generations and closes a socket whose check went stale. Entries live
+   * only while a handshake is in flight.
+   * @type {Map<string, { count: number, generation: number }>}
+   */
+  const inFlight = new Map();
+  function beginCheck(userId) {
+    const entry = inFlight.get(userId) ?? { count: 0, generation: 0 };
+    entry.count += 1;
+    inFlight.set(userId, entry);
+    const started = entry.generation;
+    let done = false;
+    /** @returns {boolean} true if no revocation happened since the check began. Idempotent. */
+    return () => {
+      if (done) return false;
+      done = true;
+      const current = inFlight.get(userId);
+      const fresh = current.generation === started;
+      if (--current.count === 0) inFlight.delete(userId);
+      return fresh;
+    };
+  }
+
+  // Identity is decided at the handshake: the same token HTTP routes use, then the database (the
+  // session must be open; the role is read fresh).
+  io.use(async (socket, next) => {
     const { headers } = socket.request;
     const token = readAccessToken(parseCookies(headers.cookie ?? ""), headers.authorization);
     socket.data.user = null;
-    if (token) {
-      try {
-        socket.data.user = verifyAccessToken(token, env.JWT_ACCESS_SECRET);
-      } catch {
-        // Expired or bad token: still connect (public seat maps need no login), but tell the client
-        // so it can refresh its session and reconnect as itself.
-        socket.data.authExpired = true;
-      }
+    if (!token) return next();
+    let claims;
+    try {
+      claims = verifyAccessToken(token, env.JWT_ACCESS_SECRET);
+    } catch {
+      // Expired or bad token: still connect (public seat maps need no login), but tell the client
+      // so it can refresh its session and reconnect as itself.
+      socket.data.authExpired = true;
+      return next();
     }
+    const finish = beginCheck(claims.id);
+    // The client may hang up while we read; the handler below never runs then, so release here.
+    socket.conn.once("close", finish);
+    try {
+      socket.data.user = await liveSessionUser(claims);
+    } catch (err) {
+      logger.error({ err }, "socket session check failed");
+    }
+    if (!socket.data.user) {
+      finish();
+      socket.conn.off("close", finish);
+      // Logged out, ended or unknown session: anonymous. A browser with a session refreshes.
+      socket.data.authExpired = true;
+      return next();
+    }
+    socket.data.finishCheck = () => {
+      socket.conn.off("close", finish);
+      return finish();
+    };
     next();
   });
 
@@ -77,7 +153,12 @@ export function attachRealtime(httpServer, { env, bus = seatEvents }) {
 
   io.on("connection", (socket) => {
     const { user } = socket.data;
-    if (user) socket.join(userRoom(user.id));
+    if (user) {
+      socket.join(userRoom(user.id));
+      // Revoked while its check was running: the decision is stale. The client reconnects and the
+      // next handshake reads the committed state.
+      if (!socket.data.finishCheck()) return socket.disconnect(true);
+    }
     if (socket.data.authExpired) socket.emit("auth:expired");
 
     /**
@@ -146,14 +227,24 @@ export function attachRealtime(httpServer, { env, bus = seatEvents }) {
   // A webhook can settle an order while its page is open: tell that buyer's tabs to refetch it.
   const onOrder = ({ userId, orderId, status }) =>
     io.to(userRoom(userId)).emit("order:updated", { orderId, status });
+  // Logout, role change, ended session: close every connection of that user, on every device, and
+  // make any handshake of theirs that is still being checked fail its freshness test.
+  const onRevoked = ({ userId }) => {
+    const entry = inFlight.get(userId);
+    if (entry) entry.generation += 1;
+    io.in(userRoom(userId)).disconnectSockets(true);
+  };
   bus.on("seats:update", onSeats);
   bus.on("hold:expired", onExpired);
   bus.on("order:updated", onOrder);
+  bus.on("user:connections-revoked", onRevoked);
 
   return {
     io,
     /** Test hook: send pending batches immediately. */
     flush: () => batcher.flushNow(),
+    /** Test hook: open connections per IP. */
+    connectionsPerIp: () => new Map(perIp),
     /**
      * Stops listening to the bus, drops pending batches, disconnects every socket, then closes the
      * HTTP server (waiting for in-flight requests). Open WebSockets would otherwise keep
@@ -163,6 +254,7 @@ export function attachRealtime(httpServer, { env, bus = seatEvents }) {
       bus.off("seats:update", onSeats);
       bus.off("hold:expired", onExpired);
       bus.off("order:updated", onOrder);
+      bus.off("user:connections-revoked", onRevoked);
       batcher.close();
       await io.close();
     },

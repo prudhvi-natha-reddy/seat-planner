@@ -17,6 +17,8 @@ const TEST_ENV = {
   RATE_LIMIT_HOLDS_PER_IP: "100000",
   RATE_LIMIT_CHECKOUT_PER_USER: "100000",
   RATE_LIMIT_SCANS_PER_STAFF: "100000",
+  RATE_LIMIT_REFRESH_PER_IP: "100000",
+  RATE_LIMIT_WEBHOOK_PER_IP: "100000",
   // Test-only values; every Razorpay call in tests goes to the in-memory mock (razorpayMock.js).
   RAZORPAY_KEY_ID: RZP.keyId,
   RAZORPAY_KEY_SECRET: RZP.keySecret,
@@ -66,19 +68,38 @@ export const buildApp = ({
     ...(payments ? { payments } : {}),
   });
 
-/** Creates a user directly in the DB and returns an Authorization header for them. */
+/**
+ * Creates a user directly in the DB, with an open session like a real login (a refresh-token
+ * family), and returns an Authorization header carrying that session's id (`sid`), as the API's own
+ * tokens do. `sid` is the session, for tests that end it.
+ */
 export async function userWithAuth(
   role,
   email = `${role}-${new mongoose.Types.ObjectId()}@example.com`,
 ) {
   const { User } = await import("../src/modules/auth/user.model.js");
-  const jwt = (await import("jsonwebtoken")).default;
   const user = await User.create({ email, name: role, role, passwordHash: "unused" });
-  const token = jwt.sign({ role }, env.JWT_ACCESS_SECRET, {
+  const { headers, sid } = await openSession(user);
+  return { user, headers, sid };
+}
+
+/** Another session for an existing user (a second device). */
+export async function openSession(user, role = user.role) {
+  const crypto = await import("node:crypto");
+  const { RefreshToken } = await import("../src/modules/auth/refreshToken.model.js");
+  const jwt = (await import("jsonwebtoken")).default;
+  const sid = crypto.randomUUID();
+  await RefreshToken.create({
+    userId: user._id,
+    familyId: sid,
+    tokenHash: crypto.randomBytes(32).toString("hex"),
+    expiresAt: new Date(Date.now() + 86_400_000),
+  });
+  const token = jwt.sign({ role, sid }, env.JWT_ACCESS_SECRET, {
     subject: String(user._id),
     expiresIn: "10m",
   });
-  return { user, headers: { Authorization: `Bearer ${token}` } };
+  return { sid, token, headers: { Authorization: `Bearer ${token}` } };
 }
 
 const DAY = 86_400_000;

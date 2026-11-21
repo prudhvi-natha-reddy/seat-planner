@@ -34,7 +34,10 @@ export function StaffStep({ event, onNext }) {
             id="staff-email"
             label="Staff member's email"
             hint={
-              import.meta.env.DEV
+              // MODE, not DEV: DEV follows NODE_ENV, so `vite build` with NODE_ENV=test would keep the
+              // demo address. MODE is "production" in every `vite build` and is replaced at build time,
+              // so this text is dropped from the bundle (test/productionBuild.test.js).
+              import.meta.env.MODE === "development"
                 ? "Staff accounts are created by an admin. To try it, use the demo account staff@demo.test."
                 : "Staff accounts are created by an admin."
             }

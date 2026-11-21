@@ -14,6 +14,11 @@ import { hasSession, refreshSession } from "./client.js";
 const IDLE_DISCONNECT_MS = 5000;
 /** At most one refresh attempt per minute, so a server that keeps saying "expired" cannot loop us. */
 const REFRESH_COOLDOWN_MS = 60_000;
+/**
+ * The server closes a user's connections when their session changes (logout on any device, a role
+ * change). Reconnect after a short random pause, so all tabs and devices do not arrive at once.
+ */
+export const SERVER_CLOSE_RECONNECT_MS = { min: 250, spread: 750 };
 
 let socket = null;
 let users = 0;
@@ -30,6 +35,19 @@ function create() {
     if (!hasSession() || Date.now() - lastRefreshAt < REFRESH_COOLDOWN_MS) return;
     lastRefreshAt = Date.now();
     if (await refreshSession()) reconnectSocket();
+  });
+  // Socket.io reconnects by itself after a lost connection, but not after the server closed it on
+  // purpose. Ours does that only when the session changed, so handshake again: the server then
+  // decides who we are now (this session if it is still open, anonymous after a logout).
+  s.on("disconnect", (reason) => {
+    if (reason !== "io server disconnect") return;
+    const { min, spread } = SERVER_CLOSE_RECONNECT_MS;
+    setTimeout(
+      () => {
+        if (users > 0 && !s.active) s.connect();
+      },
+      min + Math.random() * spread,
+    );
   });
   return s;
 }

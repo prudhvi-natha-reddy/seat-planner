@@ -1,4 +1,5 @@
 import { AppError } from "../../lib/errors.js";
+import { emitConnectionsRevoked } from "../../lib/seatEvents.js";
 import { withTransaction, isDuplicateKeyError } from "../../lib/db.js";
 import { paginate, escapeRegex, objectIdOr404 } from "../../lib/paginate.js";
 import { User } from "../auth/user.model.js";
@@ -77,7 +78,7 @@ export async function listApplications({ q, status, page, limit }) {
  */
 export async function decideApplication(admin, id, { approve, reason }) {
   objectIdOr404(id, "Application not found");
-  return withTransaction(async (session) => {
+  const decided = await withTransaction(async (session) => {
     const now = new Date();
     const existing = await OrganizerApplication.findById(id, null, { session }).lean();
     if (!existing) throw new AppError(404, "NOT_FOUND", "Application not found");
@@ -123,6 +124,9 @@ export async function decideApplication(admin, id, { approve, reason }) {
       },
       at: now,
     });
-    return view(app);
+    return { application: view(app), userId: app.userId };
   });
+  // Approval made them an organizer: their live-update connections reconnect with the new role.
+  if (approve) emitConnectionsRevoked(decided.userId, "role-changed");
+  return decided.application;
 }

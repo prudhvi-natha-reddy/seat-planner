@@ -225,9 +225,11 @@ render). The spec's bar is 1 s.
   `expiresAt` (holds and the snapshot already say so); viewers are told when the sweeper runs.
 - **Auth is checked at the handshake only.** After a logout on another device, an open socket stays
   in the user's room until it reconnects. The only private message is `hold:expired` with an order id.
+  _(Resolved in Phase 9 step 2: connections follow the session, SR-5.)_
 - **Single instance.** Rooms live in one process. Phase 10 adds the Socket.io Redis adapter, so
   `io.to(room).emit()` reaches sockets on every instance; nothing else changes.
-- **Connections per IP are not limited** in the app (Phase 9 / reverse proxy).
+- **Connections per IP are not limited** in the app (Phase 9 / reverse proxy). _(Resolved in Phase 9
+  step 2: `SOCKET_MAX_CONNECTIONS_PER_IP`, SR-6.)_
 
 ## Phase 7: payments and tickets (Razorpay)
 
@@ -334,9 +336,10 @@ sold, QR codes on My tickets, the tickets email written; a declined payment leav
 - **The outbox, reconcile and expiry run in-process** (one instance). They are already safe to run in
   several processes (atomic claims, conditional updates); Phase 10 moves them to BullMQ.
 - **A Content-Security-Policy** for the web app must allow `checkout.razorpay.com` and
-  `api.razorpay.com` (frames) when one is added (Phase 9/10).
+  `api.razorpay.com` (frames) when one is added (Phase 9/10). _(Resolved in Phase 9 step 2: those two
+  origins only, plus inline styles; SR-8.)_
 - **The webhook route is not rate limited.** The signature check is cheap; per-IP limits come with
-  the reverse proxy (Phase 9/10).
+  the reverse proxy (Phase 9/10). _(Resolved in Phase 9 step 2: in the app, SR-7.)_
 
 ## Phase 8: gate, analytics, anti-fraud, admin
 
@@ -680,3 +683,59 @@ approval, which the build must meet:
   start-up refused with a hand-inserted mixed-case demo account; production login, sign-up and
   refresh refused while real accounts work; the `create-user` rules. Checked by mutation: without
   the refresh guard, a demo session refreshed in production (200).
+
+### Step 2: security review fixes, live-update sessions, webhook limit, CSP
+
+Findings SR-5 to SR-20 are in `docs/security-review.md` (severity, evidence, remediation, test,
+status). How the agreed decisions were built:
+
+- **Live updates follow the session (decision 3).** Access tokens carry `sid`, the refresh-token
+  family, i.e. the session. The Socket.io handshake checks the token, then the database: session still
+  open, role as held now. Logout, a replayed refresh token and a demo session in production end the
+  whole session (`endedAt` on all its refresh tokens; a rotation sets only `revokedAt` on the old one)
+  and close all the user's connections on every device; so do an admin role change and an approved
+  organizer application, after commit. The server closes them with a disconnect packet, which works
+  across instances with Phase 10's Redis adapter; Socket.io does not reconnect after that by itself,
+  so the web client does (250-1000 ms random pause) and the new handshake decides afresh. A revocation
+  landing while a handshake is mid-check is caught by a per-user generation number. Tokens issued
+  before this step have no `sid`: their sockets connect anonymously and the browser refreshes once,
+  so after deploy each open tab reconnects as itself within a refresh. HTTP routes are unchanged (the
+  Phase 8 rule: a role change reaches HTTP at the next refresh).
+- **Per-IP connection cap:** `SOCKET_MAX_CONNECTIONS_PER_IP` (default 50), counted per transport
+  connection, IP worked out by Express's own `TRUST_PROXY` logic (`lib/clientIp.js`).
+- **Webhook limit (decision 4):** `RATE_LIMIT_WEBHOOK_PER_IP` (default 600 per minute), before the body
+  is read and before the signature check; 429 with `Retry-After`. Sized for a flash sale: 600 is
+  200 payments a minute at three events each from one Razorpay IP, before any retries. The test burst
+  is 180 simultaneous deliveries. Verification, idempotency and duplicate handling unchanged.
+- **CSP (decision 5):** `apps/web/securityHeaders.js` is the one definition; `vite preview` serves
+  it for the production build and Phase 10's proxy must serve the same. External origins:
+  `checkout.razorpay.com` (script) and `api.razorpay.com` (frame) only. Inline styles had to be
+  allowed for Checkout (its iframe stays hidden otherwise); Razorpay's telemetry beacon is blocked and
+  payment works without it. Directive table in SR-8. The four browser runs pass against the
+  production build with the policy enforced:
+  `pnpm preview:web`, then `BASE_URL=http://localhost:4173 E2E_REQUIRE_CSP=1 node e2e/purchase.mjs`
+  (and `gate`, `admin`, `realtime`). The preview proxies `/api` and `/socket.io` to `VITE_API_URL`,
+  and `CORS_ORIGIN` must include `http://localhost:4173` for its socket handshake.
+- **Production bundle check, automated:** `apps/web/test/productionBuild.test.js` builds the bundle on
+  every `pnpm test` and fails on demo addresses, the demo password, server secrets from `.env`,
+  source maps, inline scripts or inlined fonts. It caught SR-9 on its first run.
+- **Other fixes:** body-parser errors are 4xx (SR-10), HS256 only (SR-11), `no-store` and a
+  deny-everything CSP on API answers (SR-12), refresh rate limit `RATE_LIMIT_REFRESH_PER_IP`
+  (default 60, SR-13), logout by access token's session (SR-14), CORS list trimmed (SR-15).
+- **Route review:** `test/routeAccess.test.js` lists all 47 routes and who may call them; it fails
+  when a new route is not classified, and checks 401 anonymous, 403 for every excluded role (96
+  checks) and 404 across owners.
+- **Tests added:** `routeAccess.test.js` (5), `security.test.js` (13), `liveSessions.test.js` (15),
+  web `socket.test.js` (3), `productionBuild.test.js` (8). The test helper `userWithAuth` now opens a
+  real session (refresh-token family) so its tokens carry `sid` like the API's own; no existing test
+  was changed or removed.
+- **Mutation check:** each safeguard was removed in turn, its test file run, and the code restored.
+  All 26 were caught: webhook rate limit; HS256 pin; body-parser 4xx mapping; API `no-store`; API
+  CSP; refresh rate limit; Secure cookies in production; logout limited to the caller's own session;
+  logout, role change and approval each closing connections; the handshake's database session check;
+  the handshake race guard; the per-IP cap; the cap trusting `X-Forwarded-For` only behind a proxy;
+  rotation not counting as an ended session; the scan route's role check; order ownership; event
+  ownership; the demo hint being dev-only; no source maps; fonts not inlined; the preview serving the
+  headers; `connect-src` kept minimal; `script-src` kept strict; the web client reconnecting after a
+  server close. The first run missed the rotation case (the test only looked after a refresh had
+  finished); a test for the in-between state was added and now catches it.

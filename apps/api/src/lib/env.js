@@ -41,6 +41,10 @@ const schema = z
     REALTIME_BATCH_MS: z.coerce.number().int().min(10).max(1000).default(100),
     /** Room joins per socket per minute (each join reads the event from the database). */
     RATE_LIMIT_SOCKET_JOINS: perMinute(30),
+    /** Simultaneous live-update connections from one IP (each holds memory and a file descriptor). */
+    SOCKET_MAX_CONNECTIONS_PER_IP: z.coerce.number().int().min(1).default(50),
+    /** Session refreshes per IP per minute (each is a database write). Separate from the login budget. */
+    RATE_LIMIT_REFRESH_PER_IP: perMinute(60),
 
     // ---- Payments: Razorpay is the only provider, so its credentials are required ----
     RAZORPAY_KEY_ID: z
@@ -57,6 +61,11 @@ const schema = z
     PAYMENT_WINDOW_SECONDS: z.coerce.number().int().min(60).max(1800).default(600),
     RATE_LIMIT_CHECKOUT_PER_USER: perMinute(10),
     RATE_LIMIT_SCANS_PER_STAFF: perMinute(120),
+    /**
+     * Razorpay webhook deliveries per source IP per minute. Generous: a busy sale sends several events
+     * per payment, plus retries. A limited delivery gets 429 and Razorpay retries it later.
+     */
+    RATE_LIMIT_WEBHOOK_PER_IP: perMinute(600),
 
     // ---- Tickets and email ----
     /** Signs QR payloads. Changing it invalidates every QR code already issued. */

@@ -1,4 +1,5 @@
 import { AppError } from "../../lib/errors.js";
+import { emitConnectionsRevoked } from "../../lib/seatEvents.js";
 import { withTransaction } from "../../lib/db.js";
 import { paginate, escapeRegex, objectIdOr404 } from "../../lib/paginate.js";
 import { User } from "../auth/user.model.js";
@@ -39,7 +40,8 @@ export async function listUsers({ q, role, page, limit }) {
  *  - demoting a staff member removes their event assignments.
  * Staff are always existing accounts promoted here: admins never create accounts or passwords.
  * The new role reaches the person's access token at its next refresh (requireAdmin re-checks admin
- * access on every request, so a removed admin loses access at once).
+ * access on every request, so a removed admin loses access at once). Their live-update connections
+ * are closed after the commit; they reconnect at once and the handshake reads the new role.
  */
 export async function changeRole(admin, userId, { role, reason }) {
   objectIdOr404(userId, "User not found");
@@ -54,7 +56,7 @@ export async function changeRole(admin, userId, { role, reason }) {
     { upsert: true },
   );
 
-  return withTransaction(async (session) => {
+  const result = await withTransaction(async (session) => {
     const user = await User.findById(userId, { role: 1, name: 1, email: 1 }, { session }).lean();
     if (!user) throw new AppError(404, "NOT_FOUND", "User not found");
     if (user.role === role) throw new AppError(409, "SAME_ROLE", `This account is already ${role}`);
@@ -90,4 +92,6 @@ export async function changeRole(admin, userId, { role, reason }) {
     });
     return { user: view({ ...user, role }), removedAssignments };
   });
+  emitConnectionsRevoked(userId, "role-changed");
+  return result;
 }

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { registerSchema, loginSchema } from "@ticketing/shared";
 import { validate } from "../../middleware/validate.js";
-import { authenticate } from "../../middleware/auth.js";
+import { authenticate, readAccessToken, verifyAccessToken } from "../../middleware/auth.js";
 import { CSRF_COOKIE, newCsrfToken } from "../../middleware/csrf.js";
 import { rateLimit } from "../../middleware/rateLimit.js";
 
@@ -15,6 +15,17 @@ export function createAuthRouter({ env, authService, limiters }) {
   // Per-account budget slows guessing one victim's password from many IPs. Trade-off: someone can
   // burn a victim's budget and delay their login for up to a minute (documented in decisions.md).
   const perEmail = rateLimit(limiters.loginPerEmail, (req) => req.body.email);
+  // Each refresh is a database write. Its own budget, so busy tabs cannot use up the login budget.
+  const refreshPerIp = rateLimit(limiters.refreshPerIp, (req) => req.ip);
+  /** The caller's verified access token, or null (invalid or expired: logout relies on the cookie). */
+  const accessClaims = (req) => {
+    const token = readAccessToken(req.cookies, req.headers.authorization);
+    try {
+      return token ? verifyAccessToken(token, env.JWT_ACCESS_SECRET) : null;
+    } catch {
+      return null;
+    }
+  };
   const secure = env.NODE_ENV === "production";
   const base = { sameSite: "lax", secure };
 
@@ -65,6 +76,7 @@ export function createAuthRouter({ env, authService, limiters }) {
 
   router.post(
     "/auth/refresh",
+    refreshPerIp,
     wrap(async (req, res) => {
       const s = await authService.refresh(req.cookies?.[REFRESH_COOKIE]);
       setSession(res, s);
@@ -75,7 +87,7 @@ export function createAuthRouter({ env, authService, limiters }) {
   router.post(
     "/auth/logout",
     wrap(async (req, res) => {
-      await authService.logout(req.cookies?.[REFRESH_COOKIE]);
+      await authService.logout(req.cookies?.[REFRESH_COOKIE], accessClaims(req));
       res.clearCookie("access_token", { ...base, path: "/" });
       res.clearCookie(REFRESH_COOKIE, { ...base, path: "/api/v1/auth" });
       res.clearCookie(CSRF_COOKIE, { ...base, path: "/" });

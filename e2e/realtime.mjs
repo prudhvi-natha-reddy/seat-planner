@@ -7,6 +7,7 @@
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { watchCsp, cspSummary } from "./csp.mjs";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:5173";
 const OUT = fileURLToPath(new URL("./screenshots/", import.meta.url));
@@ -22,6 +23,7 @@ const browser = await chromium.launch();
 
 async function open(name) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await watchCsp(context, { base: BASE, name, problems });
   const page = await context.newPage();
   page.on("console", (m) => {
     if (m.type() === "error" && !expected(m.text()))
@@ -131,6 +133,7 @@ await A.page.getByRole("button", { name: /release seats/i }).click(); // leave t
 await A.page.getByRole("heading", { name: /seats released/i }).waitFor();
 
 await browser.close();
+console.log(cspSummary());
 if (problems.length) {
   console.error(`\n${problems.length} problem(s):\n${problems.join("\n")}`);
   process.exit(1);

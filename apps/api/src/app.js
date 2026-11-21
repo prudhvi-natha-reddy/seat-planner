@@ -18,6 +18,7 @@ import { createApplicationsRouter } from "./modules/applications/applications.ro
 import { createAdminRouter } from "./modules/admin/admin.routes.js";
 import { createRateLimiter } from "./lib/rateLimiter.js";
 import { csrfProtection } from "./middleware/csrf.js";
+import { rateLimit } from "./middleware/rateLimit.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
 
 /**
@@ -49,12 +50,34 @@ export function createApp({
     holdsPerIp: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_HOLDS_PER_IP }),
     checkoutPerUser: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_CHECKOUT_PER_USER }),
     scansPerStaff: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_SCANS_PER_STAFF }),
+    refreshPerIp: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_REFRESH_PER_IP }),
+    webhookPerIp: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_WEBHOOK_PER_IP }),
   };
-  app.use(helmet());
-  app.use(cors({ origin: env.CORS_ORIGIN.split(","), credentials: true }));
+  // The API only ever returns JSON (and one SVG, the QR code), never a page: a policy that allows
+  // nothing means a response opened directly in a browser cannot run or load anything, or be framed.
+  // The web app's own policy is in apps/web/csp.js.
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+      },
+    }),
+  );
+  // API answers are per user (orders, tickets, sessions): no browser or proxy may store them.
+  // A route can still choose its own Cache-Control.
+  app.use("/api", (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+  app.use(cors({ origin: env.CORS_ORIGIN.split(",").map((o) => o.trim()), credentials: true }));
   // Before express.json: the webhook signature covers the raw bytes, so this route must not be parsed.
+  // Rate-limited per IP BEFORE reading the body or checking the signature, so a flood costs almost
+  // nothing. Generous (RATE_LIMIT_WEBHOOK_PER_IP): a limited delivery gets 429 and Razorpay retries it
+  // later; reconcile is the safety net. Signature check and idempotency are unchanged (handleWebhook).
   app.post(
     "/api/v1/webhooks/razorpay",
+    rateLimit(limiters.webhookPerIp, (req) => req.ip),
     express.raw({ type: () => true, limit: "256kb" }),
     createWebhookHandler({ payments }),
   );

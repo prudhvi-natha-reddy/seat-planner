@@ -11,10 +11,17 @@ export function readAccessToken(cookies, authorization) {
   );
 }
 
-/** @throws if the token is invalid or expired */
+/** The only algorithm we sign with. Pinned so a token signed any other way is refused. */
+export const ACCESS_TOKEN_ALGORITHM = "HS256";
+
+/**
+ * @returns {{ id: string, role: string, sid: string | null }} `sid` is the session (refresh-token
+ *   family) the token was issued for; live-update connections check it is still open.
+ * @throws if the token is invalid or expired
+ */
 export function verifyAccessToken(token, secret) {
-  const payload = jwt.verify(token, secret);
-  return { id: payload.sub, role: payload.role };
+  const payload = jwt.verify(token, secret, { algorithms: [ACCESS_TOKEN_ALGORITHM] });
+  return { id: payload.sub, role: payload.role, sid: payload.sid ?? null };
 }
 
 export const authenticate = (secret) => (req, _res, next) => {

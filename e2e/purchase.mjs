@@ -12,6 +12,7 @@
 import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { watchCsp, cspSummary } from "./csp.mjs";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:5173";
 const OUT = fileURLToPath(new URL("./screenshots/", import.meta.url));
@@ -26,6 +27,7 @@ const browser = await chromium.launch();
 
 async function open(name) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  await watchCsp(context, { base: BASE, name, problems });
   const page = await context.newPage();
   // Only our app's errors count. Razorpay's iframe logs its own (tracking, device probes).
   page.on("console", (m) => {
@@ -189,6 +191,7 @@ await waitForLabel(viewer.page, s3, "available");
 console.log("released; the seat is back on sale for the viewer");
 
 await browser.close();
+console.log(cspSummary());
 if (problems.length) {
   console.error(`\n${problems.length} problem(s):\n${problems.join("\n")}`);
   process.exit(1);
