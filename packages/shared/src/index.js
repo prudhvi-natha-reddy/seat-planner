@@ -122,3 +122,17 @@ export const sectionUpdateSchema = sectionCreateSchema
 export const staffAssignSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
 });
+
+// ---- Payments and tickets (Phase 7) ----
+
+/** Why an order that was paid for got its money back instead of tickets. */
+export const REFUND_REASONS = ["SEATS_TAKEN", "AMOUNT_MISMATCH", "EVENT_UNAVAILABLE"];
+/** REQUESTED: decided, queued or in progress at Razorpay. PROCESSED: money on its way back. */
+export const REFUND_STATUSES = ["REQUESTED", "PROCESSED", "FAILED"];
+
+/** What Razorpay Checkout hands the browser after a successful payment (field names are theirs). */
+export const paymentVerifySchema = z.object({
+  razorpay_order_id: z.string().regex(/^order_[A-Za-z0-9]{1,40}$/),
+  razorpay_payment_id: z.string().regex(/^pay_[A-Za-z0-9]{1,40}$/),
+  razorpay_signature: z.string().regex(/^[a-f0-9]{64}$/i),
+});

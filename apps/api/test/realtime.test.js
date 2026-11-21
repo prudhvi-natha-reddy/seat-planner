@@ -13,7 +13,7 @@ import {
   createPublishedEvent,
 } from "./helpers.js";
 import { attachRealtime } from "../src/modules/realtime/realtime.js";
-import { emitSeatChanges, seatEvents } from "../src/lib/seatEvents.js";
+import { emitSeatChanges, emitOrderUpdated, seatEvents } from "../src/lib/seatEvents.js";
 import { sweepExpiredHolds } from "../src/modules/holds/holds.service.js";
 import { Order } from "../src/modules/orders/order.model.js";
 import { SeatHold } from "../src/modules/holds/seatHold.model.js";
@@ -266,6 +266,22 @@ describe("private hold:expired", () => {
     expect((await seatFreed).changes).toContainEqual({ seatId: seatIds[0], status: "available" });
   });
 
+  it("order:updated (paid or refunded) reaches only the order's owner", async () => {
+    const owner = await userWithAuth("buyer");
+    const other = await userWithAuth("buyer");
+    const ownerSocket = await connect(bearerToCookie(owner.headers));
+    const otherSocket = await connect(other.headers);
+    const anon = await connect();
+    const mine = next(ownerSocket, "order:updated");
+    const leaked = [
+      collect(otherSocket, "order:updated", 400),
+      collect(anon, "order:updated", 400),
+    ];
+    emitOrderUpdated(owner.user._id, "665f1c2e9b1e8a0012345678", "PAID");
+    expect(await mine).toEqual({ orderId: "665f1c2e9b1e8a0012345678", status: "PAID" });
+    expect(await Promise.all(leaked)).toEqual([[], []]);
+  });
+
   it("an expired token connects anonymously and is told to refresh", async () => {
     const buyer = await userWithAuth("buyer");
     const expired = jwt.sign(
@@ -303,6 +319,7 @@ describe("shutdown", () => {
   it("close() disconnects sockets and removes its bus listeners", async () => {
     const before = seatEvents.listenerCount("seats:update");
     const beforeExpired = seatEvents.listenerCount("hold:expired");
+    const beforeOrder = seatEvents.listenerCount("order:updated");
     const server = createServer(app);
     const rt = attachRealtime(server, { env });
     await new Promise((resolve) => server.listen(0, resolve));
@@ -314,6 +331,7 @@ describe("shutdown", () => {
     expect(await dropped).toBeTruthy();
     expect(seatEvents.listenerCount("seats:update")).toBe(before);
     expect(seatEvents.listenerCount("hold:expired")).toBe(beforeExpired);
+    expect(seatEvents.listenerCount("order:updated")).toBe(beforeOrder);
     expect(server.listening).toBe(false);
   });
 });

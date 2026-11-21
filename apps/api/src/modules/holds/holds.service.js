@@ -41,7 +41,7 @@ const activeHoldExists = (orderId) =>
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 
 /** Seats among `seatIds` that are taken right now: actively held (by anyone) or sold. */
-async function takenSeats(eventId, seatIds, now, session) {
+export async function takenSeats(eventId, seatIds, now, session) {
   // Sequential on purpose: operations inside one transaction must not run in parallel.
   const opts = session ? { session } : {};
   const held = await SeatHold.find(
@@ -62,7 +62,7 @@ async function takenSeats(eventId, seatIds, now, session) {
  * re-held one of these seats since our hold expired, their document has their orderId and survives).
  * Returns the order's seats that are genuinely free afterwards, for the broadcast.
  */
-async function dropHolds(session, order, now) {
+export async function dropHolds(session, order, now) {
   await SeatHold.deleteMany({ orderId: order._id }, { session });
   const seatIds = order.items.map((i) => String(i.seatId));
   const taken = await takenSeats(order.eventId, seatIds, now, session);
@@ -138,13 +138,18 @@ export async function acquireHold({ user, event, seatIds, idempotencyKey, now = 
       // 1. The user's own expired-but-not-yet-swept order must not block them (it would trip the
       //    one-active-hold index). Conditional update, so it is safe against the sweeper racing us.
       const stale = await Order.find(
-        { userId: user.id, eventId: event._id, status: "PENDING", holdExpiresAt: { $lte: now } },
+        {
+          userId: user.id,
+          eventId: event._id,
+          status: { $in: ACTIVE_HOLD_STATUSES },
+          holdExpiresAt: { $lte: now },
+        },
         { eventId: 1, items: 1 },
         { session },
       ).lean();
       for (const o of stale) {
         const r = await Order.updateOne(
-          { _id: o._id, status: "PENDING" },
+          { _id: o._id, status: { $in: ACTIVE_HOLD_STATUSES } },
           { $set: { status: "EXPIRED" } },
           { session },
         );
@@ -246,11 +251,15 @@ export async function acquireHold({ user, event, seatIds, idempotencyKey, now = 
   }
 }
 
-/** Buyer gives the seats back early. PENDING -> CANCELLED; anything else is a 409. */
+/**
+ * Buyer gives the seats back early: PENDING or PAYMENT_IN_PROGRESS -> CANCELLED (they may have closed
+ * Razorpay's checkout without paying). If a payment still lands afterwards, the late-payment rules
+ * apply (re-acquire or refund). Anything else is a 409.
+ */
 export async function releaseHold(order, now = new Date()) {
   const freed = await withTransaction(async (session) => {
     const r = await Order.updateOne(
-      { _id: order._id, status: "PENDING" },
+      { _id: order._id, status: { $in: ACTIVE_HOLD_STATUSES } },
       { $set: { status: "CANCELLED" } },
       { session },
     );
@@ -264,7 +273,8 @@ export async function releaseHold(order, now = new Date()) {
 }
 
 /**
- * Marks PENDING orders past their hold time as EXPIRED and deletes their holds. Bookkeeping only:
+ * Marks active orders (PENDING, or PAYMENT_IN_PROGRESS at the end of its payment window) past their
+ * hold time as EXPIRED and deletes their holds. Bookkeeping only:
  * seats already count as free the moment expiresAt passes. Safe to run in several processes at once,
  * because each expiry is a conditional update and only one process can flip a given order.
  * @returns {Promise<number>} how many orders this call expired
@@ -277,7 +287,7 @@ export async function sweepExpiredHolds({
   let expired = 0;
   for (let batch = 0; batch < maxBatches; batch++) {
     const due = await Order.find(
-      { status: "PENDING", holdExpiresAt: { $lte: now } },
+      { status: { $in: ACTIVE_HOLD_STATUSES }, holdExpiresAt: { $lte: now } },
       { userId: 1, eventId: 1, items: 1 },
     )
       .sort({ holdExpiresAt: 1 })
@@ -288,7 +298,11 @@ export async function sweepExpiredHolds({
       try {
         const freed = await withTransaction(async (session) => {
           const r = await Order.updateOne(
-            { _id: order._id, status: "PENDING", holdExpiresAt: { $lte: now } },
+            {
+              _id: order._id,
+              status: { $in: ACTIVE_HOLD_STATUSES },
+              holdExpiresAt: { $lte: now },
+            },
             { $set: { status: "EXPIRED" } },
             { session },
           );

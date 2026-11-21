@@ -2,7 +2,7 @@
 // Elevated roles (organizer, staff, admin) cannot self-register, so they are created here.
 import argon2 from "argon2";
 import { ROLES } from "@ticketing/shared";
-import { loadEnv } from "../lib/env.js";
+import { loadMongoUri } from "../lib/env.js";
 import { connectDb, disconnectDb } from "../lib/db.js";
 import { User } from "../modules/auth/user.model.js";
 
@@ -11,8 +11,7 @@ if (!email || !password || !name || !ROLES.includes(role)) {
   console.error(`Usage: create-user <email> <password> <name> <${ROLES.join("|")}>`);
   process.exit(1);
 }
-const env = loadEnv();
-await connectDb(env.MONGO_URI);
+await connectDb(loadMongoUri());
 await User.create({ email, name, role, passwordHash: await argon2.hash(password) });
 console.log(`Created ${role} ${email}`);
 await disconnectDb();

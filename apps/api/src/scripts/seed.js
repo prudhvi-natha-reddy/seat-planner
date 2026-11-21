@@ -3,7 +3,7 @@
 // Safe to run repeatedly, so it can also run on a schedule to reset the demo.
 import { fileURLToPath } from "node:url";
 import argon2 from "argon2";
-import { loadEnv } from "../lib/env.js";
+import { loadMongoUri } from "../lib/env.js";
 import { connectDb, disconnectDb } from "../lib/db.js";
 import { User } from "../modules/auth/user.model.js";
 import { Event } from "../modules/events/event.model.js";
@@ -97,8 +97,7 @@ export async function seedDemoEvent() {
 
 // Run only when executed directly (not when imported by tests).
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const env = loadEnv();
-  await connectDb(env.MONGO_URI);
+  await connectDb(loadMongoUri());
   const event = await seedDemoEvent();
   console.log(
     `Seeded "${event.title}" (${event._id}). Logins (password ${DEMO_ORGANIZER.password}): ` +

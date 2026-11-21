@@ -34,6 +34,16 @@ services:
       REDIS_URL: redis://redis:6379
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      # Razorpay is required (test keys in development): Compose refuses to start without them.
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:?set RAZORPAY_KEY_ID in .env}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:?set RAZORPAY_KEY_SECRET in .env}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:?set RAZORPAY_WEBHOOK_SECRET in .env}
+      PAYMENT_WINDOW_SECONDS: ${PAYMENT_WINDOW_SECONDS:-600}
+      TICKET_QR_SECRET: ${TICKET_QR_SECRET:?set TICKET_QR_SECRET in .env}
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-file}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-Seat Planner <tickets@seat-planner.local>}
+      WEB_URL: ${WEB_URL:-http://localhost:5173}
     depends_on:
       mongo: { condition: service_healthy }
       redis: { condition: service_healthy }

@@ -9,16 +9,28 @@ import { createEventsRouter } from "./modules/events/events.routes.js";
 import { createOrdersRouter } from "./modules/orders/orders.routes.js";
 import { createHoldsRouter } from "./modules/holds/holds.routes.js";
 import { createStaffRouter } from "./modules/staff/staff.routes.js";
+import { razorpayFromEnv } from "./modules/payments/razorpay.js";
+import { createPaymentsService } from "./modules/payments/payments.service.js";
+import { createPaymentsRouter, createWebhookHandler } from "./modules/payments/payments.routes.js";
+import { createTicketsRouter } from "./modules/tickets/tickets.routes.js";
 import { createRateLimiter } from "./lib/rateLimiter.js";
 import { csrfProtection } from "./middleware/csrf.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
 
 /**
- * Built from injected dependencies (not imported singletons) so tests can pass an in-memory Mongo
- * and a fake Redis, and so server.js is the only file with side effects.
- * @param {{ env: object, redis?: { ping: () => Promise<string> } | null }} deps
+ * Built from injected dependencies (not imported singletons) so tests can pass an in-memory Mongo,
+ * a fake Redis and a Razorpay client whose HTTP calls are mocked, and so server.js is the only file
+ * with side effects.
+ * @param {{ env: object, redis?: { ping: () => Promise<string> } | null,
+ *           razorpay?: ReturnType<typeof razorpayFromEnv>,
+ *           payments?: ReturnType<typeof createPaymentsService> }} deps
  */
-export function createApp({ env, redis = null }) {
+export function createApp({
+  env,
+  redis = null,
+  razorpay = razorpayFromEnv(env),
+  payments = createPaymentsService({ razorpay, env }),
+}) {
   const app = express();
   app.disable("x-powered-by");
   // req.ip comes from X-Forwarded-For only when a trusted proxy is configured; otherwise anyone could
@@ -32,9 +44,16 @@ export function createApp({ env, redis = null }) {
     loginPerEmail: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_LOGIN_PER_EMAIL }),
     holdsPerUser: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_HOLDS_PER_USER }),
     holdsPerIp: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_HOLDS_PER_IP }),
+    checkoutPerUser: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_CHECKOUT_PER_USER }),
   };
   app.use(helmet());
   app.use(cors({ origin: env.CORS_ORIGIN.split(","), credentials: true }));
+  // Before express.json: the webhook signature covers the raw bytes, so this route must not be parsed.
+  app.post(
+    "/api/v1/webhooks/razorpay",
+    express.raw({ type: () => true, limit: "256kb" }),
+    createWebhookHandler({ payments }),
+  );
   app.use(express.json({ limit: "100kb" }));
   app.use(cookieParser());
 
@@ -61,6 +80,8 @@ export function createApp({ env, redis = null }) {
   api.use(createHoldsRouter({ env, limiters }));
   api.use(createStaffRouter({ env }));
   api.use(createOrdersRouter({ env }));
+  api.use(createPaymentsRouter({ env, payments, limiters }));
+  api.use(createTicketsRouter({ env }));
   app.use("/api/v1", api);
 
   app.use(notFound);

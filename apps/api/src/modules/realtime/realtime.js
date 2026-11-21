@@ -26,6 +26,7 @@ const MAX_MESSAGE_BYTES = 4096;
  *                     "event:leave" ({ eventId })
  *   server -> client  "seats:update" { eventId, changes: [{ seatId, status }] }   (event room)
  *                     "hold:expired" { orderId }                                  (private room)
+ *                     "order:updated" { orderId, status }                         (private room)
  *                     "auth:expired"   the cookie's access token had expired; refresh and reconnect
  *
  * Single instance for now: rooms live in this process's memory. Several instances need the Redis
@@ -142,8 +143,12 @@ export function attachRealtime(httpServer, { env, bus = seatEvents }) {
   // Private and rare (one per expired order), so sent immediately rather than batched.
   const onExpired = ({ userId, orderId }) =>
     io.to(userRoom(userId)).emit("hold:expired", { orderId });
+  // A webhook can settle an order while its page is open: tell that buyer's tabs to refetch it.
+  const onOrder = ({ userId, orderId, status }) =>
+    io.to(userRoom(userId)).emit("order:updated", { orderId, status });
   bus.on("seats:update", onSeats);
   bus.on("hold:expired", onExpired);
+  bus.on("order:updated", onOrder);
 
   return {
     io,
@@ -157,6 +162,7 @@ export function attachRealtime(httpServer, { env, bus = seatEvents }) {
     async close() {
       bus.off("seats:update", onSeats);
       bus.off("hold:expired", onExpired);
+      bus.off("order:updated", onOrder);
       batcher.close();
       await io.close();
     },

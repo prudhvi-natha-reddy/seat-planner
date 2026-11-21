@@ -7,6 +7,7 @@ import { EventEmitter } from "node:events";
  * Events:
  *  - "seats:update" { eventId, changes: [{ seatId, status }] }
  *  - "hold:expired" { userId, orderId }
+ *  - "order:updated" { userId, orderId, status }   (paid or refunded, e.g. by a webhook)
  */
 export const seatEvents = new EventEmitter();
 
@@ -20,4 +21,8 @@ export function emitSeatChanges(eventId, seatIds, status) {
 
 export function emitHoldExpired(userId, orderId) {
   seatEvents.emit("hold:expired", { userId: String(userId), orderId: String(orderId) });
+}
+
+export function emitOrderUpdated(userId, orderId, status) {
+  seatEvents.emit("order:updated", { userId: String(userId), orderId: String(orderId), status });
 }

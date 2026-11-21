@@ -4,6 +4,7 @@ import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { loadEnv } from "../src/lib/env.js";
 import { ensureIndexes } from "../src/lib/db.js";
 import { createApp } from "../src/app.js";
+import { RZP, createRazorpayMock } from "./razorpayMock.js";
 
 const TEST_ENV = {
   NODE_ENV: "test",
@@ -14,6 +15,12 @@ const TEST_ENV = {
   RATE_LIMIT_LOGIN_PER_EMAIL: "100000",
   RATE_LIMIT_HOLDS_PER_USER: "100000",
   RATE_LIMIT_HOLDS_PER_IP: "100000",
+  RATE_LIMIT_CHECKOUT_PER_USER: "100000",
+  // Test-only values; every Razorpay call in tests goes to the in-memory mock (razorpayMock.js).
+  RAZORPAY_KEY_ID: RZP.keyId,
+  RAZORPAY_KEY_SECRET: RZP.keySecret,
+  RAZORPAY_WEBHOOK_SECRET: RZP.webhookSecret,
+  TICKET_QR_SECRET: "test-qr-secret-test-qr-secret-test-qr-secret",
 };
 
 export const env = loadEnv(TEST_ENV);
@@ -41,11 +48,22 @@ export async function clearDb() {
 }
 
 /**
- * @param {{ redis?: object | null, env?: Record<string, string> }} [opts]
- *   redis: stub for /readyz (null = Redis not configured); env: overrides, e.g. low rate limits.
+ * @param {{ redis?: object | null, env?: Record<string, string>, razorpay?: object }} [opts]
+ *   redis: stub for /readyz (null = Redis not configured); env: overrides, e.g. low rate limits;
+ *   razorpay: client from createRazorpayMock() (default: a fresh mock, so no test reaches the network).
  */
-export const buildApp = ({ redis = { ping: async () => "PONG" }, env: overrides } = {}) =>
-  createApp({ env: overrides ? loadEnv({ ...TEST_ENV, ...overrides }) : env, redis });
+export const buildApp = ({
+  redis = { ping: async () => "PONG" },
+  env: overrides,
+  razorpay = createRazorpayMock().client,
+  payments,
+} = {}) =>
+  createApp({
+    env: overrides ? loadEnv({ ...TEST_ENV, ...overrides }) : env,
+    redis,
+    razorpay,
+    ...(payments ? { payments } : {}),
+  });
 
 /** Creates a user directly in the DB and returns an Authorization header for them. */
 export async function userWithAuth(
