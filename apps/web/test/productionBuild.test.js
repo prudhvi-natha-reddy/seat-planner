@@ -101,6 +101,8 @@ describe("Content-Security-Policy", () => {
       .flat()
       .filter((v) => /^https?:/.test(v));
 
+  // Also keeps out cdn.razorpay.com (the risk-detection script) and any *.razorpay.com wildcard:
+  // SR-21, decided 2026-11-22.
   it("allows exactly the two Razorpay Checkout origins, each only where it is needed", () => {
     for (const [name, d] of Object.entries(POLICIES)) {
       expect([...new Set(external(d))].sort(), name).toEqual([

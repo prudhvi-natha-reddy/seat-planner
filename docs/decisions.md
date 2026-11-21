@@ -886,3 +886,120 @@ and all Phase 7 and Phase 8 behaviour (their tests unchanged and passing).
   (a database-free unit test of the role rule) now injects an "open" session check; the header test's
   HSTS assertion is now "absent outside production HTTPS", with a new test for where it is present.
 - **Mutation check:** 27 safeguards from this step removed in turn, all caught.
+
+### Step 5 review: four decisions (2026-11-22)
+
+Step 5 (`7adcfe6`) was approved on 2026-11-22, subject to closing four decisions. Where each stands:
+
+1. **SR-21, Razorpay's risk-detection script: keep it blocked.** `*.razorpay.com` is not allowed.
+   The reasons are documented, and it is reconsidered only after live-mode testing and Razorpay's
+   confirmation of why it is needed, what data it collects and exactly what CSP it needs.
+   **Recorded:** SR-21 in `docs/security-review.md` (reasons, the accepted risk, both conditions),
+   the spec's Security section, and the comments in `securityHeaders.js` and `e2e/csp.mjs`. No
+   policy change was needed: the script was already blocked, and `productionBuild.test.js` already
+   requires exactly the two Checkout origins and no wildcard.
+2. **Financial records retained.** Orders, payments, refunds and the financial audit log are kept,
+   with no automatic deletion. A formal retention period must be set before production operation,
+   based on the applicable legal and accounting requirements. The 90-day policy for completed
+   background jobs and webhook summaries stays. **Recorded** in the spec (Security) and MS-5.
+   **Tested:** automatic deletion (TTL indexes) exists only on sessions, holds and `DONE` jobs (new
+   test, mutation-checked). **Found while checking:** MS-7 (below).
+3. **Shared-IP login and sign-up limits.** Assessed below. Avoiding any weakening of brute-force
+   protection needs additions to the proposal, so, as you asked, they are explained here first.
+   Nothing has changed.
+4. **`processedWebhooks` design approved.** The event id is unique, it is stored atomically with
+   the payment's processing, and duplicate protection survives the summary's deletion. It was built
+   this way in step 5, and **4 new tests** in `retention.test.js` now prove each point (listed under
+   MS-5 in the review log). Two mutations were caught. The spec entry is marked agreed.
+
+#### Proposed for approval: shared-IP login and sign-up limits (SR-28)
+
+**Can it be done without weakening brute-force protection?** Yes, but not by raising the per-IP
+limit to 60 on its own. What each attack gets with today's limits, with the proposal as written,
+and with the additions below:
+
+| Attack or use                                             | Today                  | 60 per IP + per-email failures only | With R1 to R7                         |
+| --------------------------------------------------------- | ---------------------- | ----------------------------------- | ------------------------------------- |
+| One account guessed from one IP                           | 10 a minute (14,400/d) | depends on the per-email numbers    | 5, then 1-15 min blocks: about 100/d  |
+| One account guessed from many IPs                         | 10 a minute (14,400/d) | depends on the per-email numbers    | 20, then the same blocks: about 120/d |
+| One password tried on many accounts from one IP           | 20 a minute            | 60 a minute                         | 20 failures a minute (as today)       |
+| Registered emails found through sign-up from one IP       | 20 a minute            | 60 a minute                         | 20 a minute (as today)                |
+| Accounts created from one IP                              | 20/min, 1,200 an hour  | 60/min, 3,600 an hour               | 20/min, 200 an hour                   |
+| Keeping someone else's account locked                     | 10 attempts a minute   | depends on the per-email numbers    | about 4 an hour; not their own device |
+| 60 people behind one IP signing in within the same minute | 20 get in, 40 wait     | all get in                          | all, while fewer than 20 mistype      |
+
+The proposal, numbered so each item can be approved, changed or dropped:
+
+1. **R1. Per IP: 60 login and sign-up requests a minute** (`RATE_LIMIT_AUTH_PER_IP` 20 → 60), as
+   you proposed.
+2. **R2. Per IP: 20 failures a minute** (new). A failure is a wrong email or password at login, or
+   a sign-up refused because the email is taken. Checked before the work, counted after the failure
+   (like refresh failures, SR-23). Why: password spraying and sign-up enumeration from one IP stay
+   at exactly today's ceiling, while a shared IP keeps its 60 a minute as long as fewer than 20 of
+   those requests fail.
+3. **R3. Per account and IP: progressive blocks on failures** (new; replaces
+   `RATE_LIMIT_LOGIN_PER_EMAIL`, which counts successes too and never escalates). 5 failures are
+   free, then a 1-minute block. Each failure after a block doubles it: 2, 4, 8, then 15 minutes at
+   most. A successful login from that IP clears it; 24 hours without a failure forgets it.
+4. **R4. Per account, all IPs: the same blocks after 20 failures** (new). This bounds guessing one
+   account from many IPs at about 120 a day, against 14,400 today. Cleared by a successful login;
+   forgotten after 24 hours without a failure.
+5. **R5. Known devices (recommended).** A browser that has logged in to the account before carries
+   a signed, httpOnly cookie for that account (path `/api/v1/auth`, key derived from
+   `JWT_ACCESS_SECRET`, no new secret). R4 does not block it, and its R3 counter is per device
+   instead of per IP. Without R5, anyone can keep an account blocked for up to 15 minutes at a time
+   with about 4 failed attempts an hour (today it takes 10 a minute). With it, the owner's usual
+   browser still gets in during an attack.
+6. **R6. Sign-up.** Per IP, 20 a minute and 200 an hour (new): mass sign-up from one IP stays at
+   today's rate per minute and drops to a sixth per hour. A class of 60 signing up together waits up
+   to about two minutes. Per email, 5 an hour (new; a person needs one or two). Both count inside
+   R1's 60, and a taken email also counts towards R2.
+7. **R7. Answers stay generic.** A wrong email, a wrong password, an unknown account and a demo
+   account in production all stay one 401 `INVALID_CREDENTIALS`. Every block is the same 429
+   `RATE_LIMITED` with `Retry-After`, whichever limit fired and whether or not the account exists:
+   failures are counted the same way for addresses with no account. A blocked attempt is refused
+   before the password check and is not counted as a failure, so retrying during a block neither
+   extends it nor reveals anything. "Progressive delays" means blocks, not slowed answers: holding
+   requests open would let an attacker tie up connections.
+
+**Memory:** the R3 and R4 counters are kept under hashed keys and bounded at 100,000 keys each, as
+MS-4 does (about 25 MB each at the cap). A flood of new keys could evict a block early; R1 bounds how
+fast one IP can add keys, and Phase 10's Redis (SR-20) removes the cap.
+
+**Tests, with a fake clock, each mutation-checked:**
+
+- 60 people behind one IP log in within a minute, 10 of them after one typo, and all get in.
+- An attacker behind that IP guessing one account is blocked after 5 failures, and the blocks grow
+  1, 2, 4, 8, 15 minutes. The other 60 on that IP, and the owner from elsewhere, still get in.
+- The same account guessed from 25 IPs is blocked for every unknown device after 20 failures. The
+  owner's known browser still gets in (R5).
+- Spraying from one IP stops at 20 failures a minute.
+- A successful login clears the counter.
+- A blocked attempt with the right password is refused and does not extend the block.
+- Status, body and `Retry-After` are the same for real and made-up accounts.
+- The sign-up limits work per IP (minute and hour) and per email, and a taken email counts towards
+  R2.
+- Memory stays bounded at the key cap.
+
+#### Proposed for approval: duplicate-payment refunds recorded on the order (MS-7)
+
+- **F1 (recommended).** Orders gain `extraPayments: [{ providerPaymentId, amountCents, method,
+capturedAt, refund: { reason: "DUPLICATE_PAYMENT", status, providerRefundId, requestedAt,
+processedAt } }]`.
+  - It is written in the same `settle` transaction that queues the refund, once per payment id.
+  - The refund job and the refund webhooks update it with the same forward-only states as the
+    order's own refund (`PENDING` → `PROCESSING` → `SUCCEEDED`, or `FAILED`).
+  - A partial index on `extraPayments.providerPaymentId` serves the refund webhooks.
+  - Support's order page reads it from the order.
+  - It is kept with the order, so decision 2 covers it.
+  - Spec change: the `orders` model and one index.
+- **F2 (alternative).** Keep `DONE` refund jobs (the TTL would then apply only to email and
+  reconcile jobs) and store the refund id and state on the job. This is smaller, but it turns the
+  work queue into a financial record and changes the agreed 90-day policy for completed jobs.
+- **Tests for F1:**
+  - A duplicate payment's refund is on the order from the moment it is decided, and its state
+    follows the job and the webhooks.
+  - After the job and the summaries are deleted, the order still shows both the payment and the
+    refund.
+  - No second refund is made.
+  - The order's own payment, status and tickets are unchanged.

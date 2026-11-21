@@ -9,7 +9,9 @@ findings use the same scale for their impact.
 ## Final status (end of Phase 9, 2026-11-22)
 
 The nine decisions proposed in steps 2 and 3 were agreed on 2026-11-22 with clarifications, built in
-step 5 (below). The final configuration (headers, CSP, rate limits, session revocation, indexes,
+step 5 (below). Step 5 was approved on 2026-11-22 subject to four further decisions ("After step 5",
+below): three are closed, one (SR-28) is a proposal awaiting approval, and checking them found one
+new gap (MS-7). The final configuration (headers, CSP, rate limits, session revocation, indexes,
 retention) is in "Reference" at the end.
 
 | ID    | Severity | Finding                                                     | Final status                      |
@@ -34,13 +36,14 @@ retention) is in "Reference" at the end.
 | SR-18 | Low      | Cookies without the `__Host-` prefix                        | Accepted risk                     |
 | SR-19 | Low      | HTTP role changes wait for the next token refresh           | Accepted risk (agreed in Phase 8) |
 | SR-20 | Medium   | Limits, caps and revocation live in one process             | Unresolved: Phase 10 (Redis)      |
-| SR-21 | Low      | Razorpay's risk-detection script blocked by the CSP         | Unresolved: your decision         |
+| SR-21 | Low      | Razorpay's risk-detection script blocked by the CSP         | Accepted risk (2026-11-22)        |
 | SR-22 | Medium   | Access tokens outlived their ended session (HTTP)           | Fixed (step 5)                    |
 | SR-23 | Low      | Refresh budget shared behind one IP                         | Fixed (step 5)                    |
 | SR-24 | Low      | Live-connection cap shared behind one IP                    | Fixed (step 5)                    |
 | SR-25 | Low      | HSTS over plain HTTP; `X-Frame-Options` disagreed with CSP  | Fixed (step 5)                    |
 | SR-26 | Low      | Inline styles allowed on every page                         | Fixed (step 5): order page only   |
 | SR-27 | Low      | A development-mode build kept the demo hint                 | Fixed (step 5)                    |
+| SR-28 | Low      | Login and sign-up budget shared behind one IP               | Unresolved: proposal for approval |
 | PF-1  | High     | Payment lookups read whole collections                      | Fixed (step 3)                    |
 | PF-2  | Medium   | Paginated lists sorted in memory                            | Fixed (step 3; revised: PF-8)     |
 | PF-3  | Low      | Seat map sorted in memory                                   | Fixed (step 3)                    |
@@ -55,9 +58,11 @@ retention) is in "Reference" at the end.
 | MS-4  | Low      | Login limiter memory under a flood                          | Fixed (step 4)                    |
 | MS-5  | Low      | Records with no retention period                            | Fixed (step 5), as decided        |
 | MS-6  | Low      | Stored job errors could hold an email address               | Fixed (step 5)                    |
+| MS-7  | Medium   | Duplicate-payment refunds kept only in 90-day records       | Unresolved: proposal for approval |
 
-Open for you: SR-21 (the risk-detection script) and the financial-records retention period (MS-5).
-Open for Phase 10: SR-20.
+Open for you: SR-28 (shared-IP login and sign-up limits) and MS-7 (duplicate-payment refunds), both
+with a proposal in `docs/decisions.md`. Open for Phase 10: SR-20. Before production operation: a
+formal retention period for financial records (MS-5), and SR-21 reconsidered after live-mode testing.
 
 ## Steps 1 and 2: findings
 
@@ -567,7 +572,7 @@ each is mutation-checked like the others (27 safeguards removed in turn, all cau
 
 | ID    | Severity | Area                                                  | Status                     |
 | ----- | -------- | ----------------------------------------------------- | -------------------------- |
-| SR-21 | Low      | CSP: Razorpay's risk-detection script                 | Unresolved (your decision) |
+| SR-21 | Low      | CSP: Razorpay's risk-detection script                 | Accepted risk (2026-11-22) |
 | SR-22 | Medium   | HTTP: access tokens outlived their ended session      | Fixed                      |
 | SR-23 | Low      | Refresh limit shared by everyone behind one IP        | Fixed                      |
 | SR-24 | Low      | Live-connection cap shared by everyone behind one IP  | Fixed                      |
@@ -577,20 +582,36 @@ each is mutation-checked like the others (27 safeguards removed in turn, all cau
 | PF-8  | Low      | Indexes: one unused partial index, two needless `_id` | Fixed                      |
 | MS-6  | Low      | Outbox: stored errors could hold an email address     | Fixed                      |
 
-### SR-21 (unresolved, needs your decision): Razorpay's risk-detection script is blocked
+### SR-21 (accepted risk, decided 2026-11-22): Razorpay's risk-detection script stays blocked
 
+- **Severity:** Low. **Area:** web CSP (`apps/web/securityHeaders.js`), order page.
 - **Evidence:** on 2026-11-22 `checkout.js` requested
   `https://cdn.razorpay.com/static/cx/razorpay-risk-detection/bundle.js` on one of two checkout
   loads (it was not requested on 2026-11-21; Checkout's URL carries a `traffic_env` parameter, so
   Razorpay appears to be rolling it out to part of its traffic). `script-src` does not allow
   `cdn.razorpay.com`, so it was blocked. The complete test-mode flow (pay, tickets, email, a declined
   payment, release) passed with it blocked, so it is not required for checkout or payment there.
-- **Why it is your decision:** a risk-detection script plausibly feeds Razorpay's fraud scoring,
+- **Why it was a decision:** a risk-detection script plausibly feeds Razorpay's fraud scoring,
   which only live mode exercises; blocking it could mean more declined or challenged live payments.
   Razorpay publishes no CSP list (searched; only third-party advice, which allows all of
   `*.razorpay.com`). Allowing it adds an external origin to `script-src` on the order page only.
-- **Now:** blocked; `e2e/csp.mjs` reports it as a known block (like the telemetry beacon) and fails
-  on anything else.
+- **Decision (2026-11-22):** keep it blocked for now. `cdn.razorpay.com` is not allowed, and neither
+  is `*.razorpay.com`.
+- **Why it stays blocked:**
+  - It is not needed for what we can test: the complete test-mode checkout passed with it blocked.
+  - Allowing it would let a third-party script run on the page where buyers pay. Razorpay documents
+    neither what it collects nor which origins and directives it needs, so we could not state what
+    we were allowing. The only published advice is the `*.razorpay.com` wildcard, which would let
+    every Razorpay host run scripts on that page.
+  - Agreed decision 5 allows only the minimum Razorpay needs. Its necessity is not established.
+- **Risk accepted:** in live mode Razorpay's fraud checks may get less signal from the buyer's
+  browser, which could mean more declined or challenged payments.
+- **Reconsider only after both:** (1) live-mode testing, with decline and challenge rates seen while
+  it is blocked; (2) written confirmation from Razorpay of why it is needed, what data it collects,
+  and the exact CSP (origins and directives) it requires. If it is then allowed: only the confirmed
+  origin, in `script-src`, on the order page only.
+- **Enforced by:** `apps/web/test/productionBuild.test.js` (exactly the two Checkout origins, no
+  wildcard); `e2e/csp.mjs` reports the block as expected and fails on any other block.
 
 ### SR-22: an access token kept working for up to 15 minutes after its session ended
 
@@ -684,17 +705,76 @@ development` would ship it.
   transaction is the guarantee, the lookups are a cheap early exit. The purge records each summary's
   event id first and deletes the summary only after, so summaries written before this step are
   covered without a migration, and a failure in between leaves the summary for the next run.
+  Design approved 2026-11-22; what the approval asked for is tested in `retention.test.js`: the
+  event id is the unique key (the database refuses a second record; no TTL); the record is atomic
+  with the payment (a delivery failing before or after the record is written keeps neither the
+  record nor any effect, and Razorpay's retry applies it once); after the summary is deleted, five
+  simultaneous redeliveries that get past the early check are all `DUPLICATE` and change nothing.
+  Mutation-checked: writing the record outside the transaction, or not writing it, fails these tests.
 - **Refunds after a job is purged:** the outbox dedupe key was a second guard against a second
   refund job; after 90 days the primary guards remain: an order moves to `REFUNDED` once, and the
   worker checks Razorpay's refunds for the payment before creating one (Phase 8 decision 10).
-- **Financial records** (orders with their payment and refund records, and the audit log) are not
-  touched by any purge; their retention is the separately defined financial-records policy, which
-  is yours to set (it depends on accounting and legal requirements).
+- **Financial records (decided 2026-11-22):** orders, with their payment and refund records, and the
+  audit log are retained. Nothing deletes them automatically. A formal retention period must be set
+  before production operation, based on the applicable legal and accounting requirements; until then
+  they are kept. Tested: `retention.test.js`, "TTL indexes exist only where agreed" (sessions, holds
+  and `DONE` outbox jobs; mutation-checked with a TTL index added to orders) and "orders and the
+  audit log are not touched". Checking this decision found one gap: refunds of duplicate payments
+  are recorded only in records with a 90-day life (MS-7).
 - **Personal and payment data kept:** summaries and compact records hold no personal data (no
   name, email, phone or card); job payloads hold only ids, amounts and reasons; stored errors are
   redacted (MS-6).
 - **Regression tests:** `retention.test.js` (9 tests, including a real deletion by MongoDB's TTL
-  monitor).
+  monitor; 14 after the step 5 review, below).
+
+## After step 5: the four review decisions (2026-11-22)
+
+Step 5 (`7adcfe6`) was approved on 2026-11-22 subject to four decisions; details in
+`docs/decisions.md`, "Step 5 review".
+
+| #   | Decision                                     | Status                                                  |
+| --- | -------------------------------------------- | ------------------------------------------------------- |
+| 1   | Risk-detection script stays blocked (SR-21)  | Recorded; already enforced by the policy and its tests  |
+| 2   | Financial records retained, no auto-deletion | Recorded and tested; found MS-7                         |
+| 3   | Shared-IP login and sign-up limits (SR-28)   | Assessed; adjustments proposed for approval; not built  |
+| 4   | `processedWebhooks` design approved          | Verified; 4 tests added (unique, atomic, after a purge) |
+
+### SR-28 (unresolved, proposal for approval): the login and sign-up budget is shared behind one IP
+
+- **Severity:** Low (availability for real users; no compromise). **Area:** `auth.routes.js`.
+- **Evidence:** every login and sign-up request from one IP counts against 20 a minute
+  (`RATE_LIMIT_AUTH_PER_IP`, agreed in Phase 3), so a class or an office behind one NAT signing in
+  at the same minute gets 429s after 20. The per-account limit (10 a minute) counts every attempt,
+  successful or not, and never escalates: one account can take 14,400 guesses a day.
+- **Assessment:** raising the per-IP limit to 60 on its own triples what one IP can do against
+  every account: password spraying (one common password tried on many accounts) and finding
+  registered emails through sign-up (SR-16's mitigation is this limit) go from 20 to 60 a minute,
+  and mass sign-ups from 1,200 to 3,600 an hour. The other parts of the proposal (per-account
+  failures, progressive blocks) make guessing one account much harder but do nothing against
+  spraying. So 60 can be used without weakening anything, but only with the additions proposed in
+  `docs/decisions.md`: a per-IP failure budget that keeps today's 20 a minute, a per-account limit
+  across IPs, and separate sign-up caps. Progressive blocks make it cheaper to keep someone else's
+  account locked (today: 10 attempts a minute; then: about 4 an hour), which a known-device
+  exemption removes.
+- **Status:** nothing changed until the proposal is approved.
+
+### MS-7 (unresolved, proposal for approval): refunds of duplicate payments are kept only in records deleted after 90 days
+
+- **Severity:** Medium (financial records lost, against decision 2; no money at risk). **Area:**
+  `payments.service.js` `settle`, `outbox.handlers.js` `refund`, `applyRefundWebhook`.
+- **Evidence:** when an order is paid twice, the second payment is refunded, but the order is not
+  changed: it keeps the payment that settled it. The extra payment and its refund are recorded in
+  only two places: the refund job (deleted 90 days after it finishes, `ttl_done_jobs`) and the
+  webhook summaries (deleted after 90 days). The refund's id and final state appear only in the
+  summary of its `refund.processed` webhook, recorded as `UNKNOWN_ORDER` because no order's own
+  refund matches it. So, 90 days after a duplicate-payment refund, our database no longer shows
+  that the money was taken or returned (Razorpay still has it). Before step 5 the job and the
+  summaries were kept forever, so the step 5 retention made this a loss.
+- **Impact now:** none in practice: nothing has run in production, and the first deletion would
+  come 90 days after such a refund finishes. Duplicate refunds stay impossible (the worker checks
+  Razorpay's refunds for the payment before creating one).
+- **Proposal:** record extra payments and their refunds on the order (`docs/decisions.md`, "Step 5
+  review", MS-7). Not built until approved: it changes the orders model in the spec.
 
 ## Reference: the final configuration (Phase 9, 2026-11-22)
 
@@ -748,8 +828,8 @@ Documents loaded at `/orders/:id` (the only page that opens Razorpay Checkout): 
 External origins allowed: `https://checkout.razorpay.com` (scripts) and `https://api.razorpay.com`
 (the Checkout iframe). Blocked on purpose and reported by the browser runs:
 `https://lumberjack.razorpay.com` (telemetry) and `https://cdn.razorpay.com/.../razorpay-risk-detection/`
-(SR-21, your decision). Verified: purchase, realtime, gate and admin runs against the production
-build with the policy enforced on every page.
+(SR-21: kept blocked, decided 2026-11-22; no `*.razorpay.com` wildcard). Verified: purchase,
+realtime, gate and admin runs against the production build with the policy enforced on every page.
 
 ### Rate limits and keying
 
@@ -775,7 +855,8 @@ cannot be forged to dodge a per-IP limit.
 
 Shared IPs: refreshes and live connections of signed-in people are keyed by session and account,
 not IP. Still keyed by IP alone: login and sign-up (20 a minute, agreed in Phase 3) and holds (300 a
-minute); a class or office signing in at the same minute behind one NAT could hit the first.
+minute); a class or office signing in at the same minute behind one NAT could hit the first (SR-28:
+a change is proposed for approval; the table above is what runs today).
 
 ### Session revocation
 
@@ -808,7 +889,7 @@ minute); a class or office signing in at the same minute behind one NAT could hi
 | `eventstaffs`           | unique `{ eventId, staffId }`; `{ staffId, createdAt }`                                                                                                                                                                                                                                                                                                                                       |
 | `outboxjobs`            | `{ status, nextAttemptAt }`; partial `payload.orderId`; unique partial `dedupeKey`; TTL partial `doneAt` (DONE, 90 days)                                                                                                                                                                                                                                                                      |
 | `webhookevents`         | unique `providerEventId`; `providerPaymentId`; `providerOrderId`; `processedAt`                                                                                                                                                                                                                                                                                                               |
-| `processedwebhooks`     | `_id` (the event id) only                                                                                                                                                                                                                                                                                                                                                                     |
+| `processedwebhooks`     | `_id` (the event id: unique, never expires) only                                                                                                                                                                                                                                                                                                                                              |
 | `scanlogs`              | `{ ticketId }`; `{ staffId, scannedAt, _id }`; `{ eventId, scannedAt }`                                                                                                                                                                                                                                                                                                                       |
 | `auditlogs`             | `{ at, _id }`; `{ targetType, targetId, at, _id }`; `{ actorId, at, _id }`; `{ action, at, _id }`                                                                                                                                                                                                                                                                                             |
 | `organizerapplications` | unique partial `{ userId }` (pending); `{ userId, createdAt }`; `{ status, createdAt, _id }`; `{ createdAt, _id }`                                                                                                                                                                                                                                                                            |

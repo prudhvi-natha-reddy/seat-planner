@@ -9,8 +9,12 @@
  *   - https://checkout.razorpay.com  checkout.js, loaded when the buyer presses Pay (script-src)
  *   - https://api.razorpay.com       the Checkout iframe that checkout.js opens (frame-src)
  * Card, UPI and bank details are entered inside Razorpay's iframe and bank pages, never on our page.
- * Razorpay's telemetry (https://lumberjack.razorpay.com) is NOT allowed: payment works without it
- * (e2e/csp.mjs reports it as the one expected block).
+ * NOT allowed, and no *.razorpay.com wildcard: Razorpay's telemetry (https://lumberjack.razorpay.com)
+ * and its risk-detection script (https://cdn.razorpay.com/static/cx/razorpay-risk-detection/).
+ * Checkout and payment work without both (e2e/csp.mjs reports them as expected blocks). The
+ * risk-detection script is reconsidered only after live-mode testing and Razorpay's confirmation of
+ * why it is needed, what it collects and exactly what CSP it needs (docs/security-review.md, SR-21,
+ * decided 2026-11-22).
  *
  * Scripts never get 'unsafe-inline' (or 'unsafe-eval'), on any page.
  */

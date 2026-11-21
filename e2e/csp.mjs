@@ -14,8 +14,8 @@ let documentsWithPolicy = 0;
  * e2e/purchase.mjs under the policy), so the policy does not allow them:
  *  - Razorpay Checkout's telemetry beacon (lumberjack.razorpay.com; to stay blocked, agreed);
  *  - Razorpay's risk-detection script (cdn.razorpay.com/static/cx/razorpay-risk-detection/),
- *    first requested by checkout.js on 2026-11-22; whether live mode needs it is an open decision
- *    (docs/security-review.md, SR-21).
+ *    first requested by checkout.js on 2026-11-22; kept blocked (decided 2026-11-22), reconsidered
+ *    only after live-mode testing and Razorpay's confirmation (docs/security-review.md, SR-21).
  * Anything else blocked fails the run, and the summary names whatever was blocked.
  */
 const EXPECTED = [

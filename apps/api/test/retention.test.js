@@ -1,7 +1,7 @@
 // Agreed retention (MS-5, 2026-11-22): finished outbox jobs and webhook summaries go after 90 days;
 // failed jobs stay until resolved; every webhook event id stays forever, so an old Razorpay retry is
 // never processed as new; orders and the audit log are not touched.
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import request from "supertest";
 import mongoose from "mongoose";
 import {
@@ -38,12 +38,13 @@ beforeAll(async () => {
 });
 afterAll(stopDb);
 beforeEach(clearDb);
+afterEach(() => vi.restoreAllMocks());
 
 const deliver = ({ body, headers }) =>
   request(app).post("/api/v1/webhooks/razorpay").set(headers).send(body);
 
-/** A buyer's order, through Razorpay checkout, and the webhook that pays it. */
-async function paidByWebhook() {
+/** A buyer's order with Razorpay checkout open, and the webhook that would pay it (not sent). */
+async function checkedOut() {
   const ev = await createPublishedEvent(app);
   const buyer = await userWithAuth("buyer");
   const held = await request(app)
@@ -56,8 +57,14 @@ async function paidByWebhook() {
   const delivery = rzp.webhook("payment.captured", {
     payment: rzp.pay(co.body.checkout.providerOrderId),
   });
-  expect((await deliver(delivery)).body.outcome).toBe("PAID");
   return { orderId: held.body.order._id, delivery };
+}
+
+/** ...and paid by that webhook. */
+async function paidByWebhook() {
+  const c = await checkedOut();
+  expect((await deliver(c.delivery)).body.outcome).toBe("PAID");
+  return c;
 }
 
 describe("webhook summaries: 90 days, event ids forever", () => {
@@ -114,7 +121,6 @@ describe("webhook summaries: 90 days, event ids forever", () => {
     );
     await expect(purgeWebhookSummaries()).rejects.toThrow(/stepped down/);
     expect(await WebhookEvent.countDocuments()).toBe(1);
-    vi.restoreAllMocks();
   });
 
   it("orders and the audit log are not touched (separate financial-records policy)", async () => {
@@ -132,6 +138,82 @@ describe("webhook summaries: 90 days, event ids forever", () => {
     await purgeWebhookSummaries();
     expect(await Order.findById(orderId).lean()).toEqual(before);
     expect(await AuditLog.countDocuments()).toBe(1);
+  });
+});
+
+// The processedWebhooks design, approved 2026-11-22: the event id is a unique key, stored atomically
+// with the payment's processing, and duplicate protection survives the summary's deletion.
+describe("processed webhook ids: unique, atomic with the payment, outlive the summary", () => {
+  it("the event id is the unique key: the database refuses a second record for it", async () => {
+    const { delivery } = await paidByWebhook();
+    const insertAgain = ProcessedWebhook.collection.insertOne({
+      _id: delivery.eventId,
+      createdAt: new Date(),
+    });
+    await expect(insertAgain).rejects.toMatchObject({ code: 11000 });
+    // `_id` is the event id, and `_id` is always uniquely indexed; nothing ever expires these records.
+    const indexes = await ProcessedWebhook.collection.indexes();
+    expect(indexes.map((i) => [i.name, i.key])).toEqual([["_id_", { _id: 1 }]]);
+    expect(indexes.some((i) => "expireAfterSeconds" in i)).toBe(false);
+  });
+
+  it.each([
+    ["before the id is written (issuing tickets)", () => vi.spyOn(Ticket, "insertMany")],
+    ["after the id is written (saving the summary)", () => vi.spyOn(WebhookEvent, "create")],
+  ])(
+    "a delivery that fails %s keeps neither the id nor any effect; the retry applies it once",
+    async (_when, failingStep) => {
+      const { orderId, delivery } = await checkedOut();
+      failingStep().mockRejectedValueOnce(new Error("disk full"));
+      expect((await deliver(delivery)).status).toBe(500); // Razorpay will retry
+      expect(await ProcessedWebhook.countDocuments()).toBe(0);
+      expect(await WebhookEvent.countDocuments()).toBe(0);
+      expect((await Order.findById(orderId).lean()).status).toBe("PAYMENT_IN_PROGRESS");
+      expect(await Ticket.countDocuments({ orderId })).toBe(0);
+      expect(await OutboxJob.countDocuments({ type: "email" })).toBe(0);
+
+      expect((await deliver(delivery)).body.outcome).toBe("PAID");
+      expect(await ProcessedWebhook.countDocuments({ _id: delivery.eventId })).toBe(1);
+      expect(await Ticket.countDocuments({ orderId, isLive: true })).toBe(2);
+      expect(await OutboxJob.countDocuments({ type: "email" })).toBe(1);
+    },
+  );
+
+  it("after the summary is deleted, the unique id alone stops redeliveries, even ones that pass the early check", async () => {
+    const { orderId, delivery } = await paidByWebhook();
+    await WebhookEvent.updateMany({}, { $set: { processedAt: daysAgo(200) } });
+    expect(await purgeWebhookSummaries()).toBe(1);
+    // Five simultaneous redeliveries that all get past the cheap lookups (as a race could): the
+    // unique key inside each transaction is what refuses them.
+    vi.spyOn(ProcessedWebhook, "exists").mockResolvedValue(null);
+    vi.spyOn(WebhookEvent, "exists").mockResolvedValue(null);
+    const results = await Promise.all(Array.from({ length: 5 }, () => deliver(delivery)));
+    expect(results.map((r) => [r.status, r.body.outcome])).toEqual(
+      Array(5).fill([200, "DUPLICATE"]),
+    );
+    expect(await Ticket.countDocuments({ orderId, isLive: true })).toBe(2);
+    expect(await OutboxJob.countDocuments({ type: "email" })).toBe(1);
+    expect(await WebhookEvent.countDocuments()).toBe(0); // no new summary: nothing was applied
+    expect(await ProcessedWebhook.countDocuments()).toBe(1);
+  });
+});
+
+// Financial records, decided 2026-11-22: orders (with their payment and refund records) and the
+// audit log are kept, with no automatic deletion, until a formal retention period is set before
+// production. Automatic deletion exists only where it was agreed.
+describe("financial records are never deleted automatically", () => {
+  it("TTL indexes exist only where agreed: sessions, holds and DONE outbox jobs", async () => {
+    const ttl = [];
+    for (const model of Object.values(mongoose.models)) {
+      for (const i of await model.collection.indexes()) {
+        if ("expireAfterSeconds" in i) ttl.push(`${model.collection.collectionName}.${i.name}`);
+      }
+    }
+    expect(ttl.sort()).toEqual([
+      "outboxjobs.ttl_done_jobs",
+      "refreshtokens.expiresAt_1",
+      "seatholds.expiresAt_1",
+    ]);
   });
 });
 
