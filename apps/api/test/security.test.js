@@ -26,6 +26,21 @@ beforeEach(clearDb);
 afterEach(() => vi.useRealTimers());
 
 const P = "/api/v1";
+/** Every security header the API sends, exactly. HSTS is added on HTTPS in production only. */
+const API_SECURITY_HEADERS = {
+  "content-security-policy": "default-src 'none';frame-ancestors 'none'",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-origin",
+  "origin-agent-cluster": "?1",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "x-dns-prefetch-control": "off",
+  "x-download-options": "noopen",
+  "x-frame-options": "DENY",
+  "x-permitted-cross-domain-policies": "none",
+  "x-xss-protection": "0",
+  "cache-control": "no-store",
+};
 const WEBHOOK = `${P}/webhooks/razorpay`;
 const deliver = (app, { body, headers }, ip) => {
   const r = request(app).post(WEBHOOK).set(headers);
@@ -193,15 +208,34 @@ describe("security headers", () => {
       await request(app).get(`${P}/me`).set(buyer.headers),
       await request(app).get(`${P}/nope`),
     ]) {
-      expect(res.headers["content-security-policy"]).toBe(
-        "default-src 'none';frame-ancestors 'none'",
+      // Exactly these security headers, with these values (docs/security-review.md, "Security
+      // headers"); a header added, removed or changed fails here until the table is updated.
+      const security = Object.fromEntries(
+        Object.entries(res.headers).filter(([name]) => API_SECURITY_HEADERS[name] !== undefined),
       );
-      expect(res.headers["cache-control"]).toBe("no-store");
-      expect(res.headers["x-content-type-options"]).toBe("nosniff");
-      expect(res.headers["x-frame-options"]).toBe("SAMEORIGIN");
-      expect(res.headers["strict-transport-security"]).toMatch(/max-age=\d+/);
+      expect(security).toEqual(API_SECURITY_HEADERS);
       expect(res.headers["x-powered-by"]).toBeUndefined();
+      // Not production over HTTPS: no HSTS (development and tests run over plain HTTP).
+      expect(res.headers["strict-transport-security"]).toBeUndefined();
     }
+  });
+
+  it("HSTS only on HTTPS answers in production (directly or via a trusted proxy)", async () => {
+    const prod = buildApp({ env: { NODE_ENV: "production", TRUST_PROXY: "1" } });
+    const overHttp = await request(prod).get(`${P}/events`);
+    expect(overHttp.headers["strict-transport-security"]).toBeUndefined();
+    const overHttps = await request(prod).get(`${P}/events`).set("X-Forwarded-Proto", "https");
+    expect(overHttps.headers["strict-transport-security"]).toBe(
+      "max-age=31536000; includeSubDomains",
+    );
+    // Without a trusted proxy the header is not believed (a client could send it).
+    const untrusted = buildApp({ env: { NODE_ENV: "production" } });
+    const spoofed = await request(untrusted).get(`${P}/events`).set("X-Forwarded-Proto", "https");
+    expect(spoofed.headers["strict-transport-security"]).toBeUndefined();
+    // Never outside production, even over HTTPS.
+    const dev = buildApp({ env: { TRUST_PROXY: "1" } });
+    const devHttps = await request(dev).get(`${P}/events`).set("X-Forwarded-Proto", "https");
+    expect(devHttps.headers["strict-transport-security"]).toBeUndefined();
   });
 
   it("CORS allows exactly the configured origins, with spaces after commas tolerated", async () => {
@@ -330,5 +364,148 @@ describe("session refresh has its own per-IP budget", () => {
       .post(`${P}/auth/register`)
       .send({ email: "budget@example.com", password: "a-long-password", name: "B" });
     expect(reg.status).toBe(201);
+  });
+});
+
+/** Cookies from a real sign-up or login, as the browser sends them back. */
+function browser(res) {
+  const cookies = res.headers["set-cookie"].map((c) => c.split(";")[0]);
+  const csrf = cookies.find((c) => c.startsWith("csrf_token=")).split("=")[1];
+  return {
+    cookie: cookies.join("; "),
+    csrf,
+    access: cookies.find((c) => c.startsWith("access_token=")),
+  };
+}
+const signUp = (app, email) =>
+  request(app).post(`${P}/auth/register`).send({ email, password: "a-long-password", name: "S" });
+const logIn = (app, email) =>
+  request(app).post(`${P}/auth/login`).send({ email, password: "a-long-password" });
+const refreshWith = (app, b) =>
+  request(app).post(`${P}/auth/refresh`).set("Cookie", b.cookie).set("X-CSRF-Token", b.csrf);
+
+describe("every authenticated request checks that its session is still open", () => {
+  it("after logout the old access token is refused at once; the other device carries on", async () => {
+    const app = buildApp();
+    const laptop = browser(await signUp(app, "open@example.com"));
+    const phone = browser(await logIn(app, "open@example.com"));
+    const asLaptop = (path) => request(app).get(`${P}${path}`).set("Cookie", laptop.access);
+    expect((await asLaptop("/me")).status).toBe(200);
+
+    await request(app)
+      .post(`${P}/auth/logout`)
+      .set("Cookie", laptop.cookie)
+      .set("X-CSRF-Token", laptop.csrf);
+    // The token itself has 15 minutes left; the session behind it has ended.
+    for (const path of ["/me", "/me/tickets", "/me/organizer-application"]) {
+      const res = await asLaptop(path);
+      expect(res.status, path).toBe(401);
+      expect(res.body.error.message, path).toBe("This session has ended");
+    }
+    expect((await request(app).get(`${P}/me`).set("Cookie", phone.access)).status).toBe(200);
+  });
+
+  it("a replayed refresh token ends the session: its access token stops working too", async () => {
+    const app = buildApp();
+    const b = browser(await signUp(app, "replay@example.com"));
+    expect((await refreshWith(app, b)).status).toBe(200); // rotates; b.cookie's token is now spent
+    expect((await refreshWith(app, b)).status).toBe(401); // replayed: the whole session ends
+    expect((await request(app).get(`${P}/me`).set("Cookie", b.access)).status).toBe(401);
+  });
+
+  it("a rotation is not an ending: the access token from before it still works", async () => {
+    const app = buildApp();
+    const b = browser(await signUp(app, "rotate@example.com"));
+    expect((await refreshWith(app, b)).status).toBe(200);
+    expect((await request(app).get(`${P}/me`).set("Cookie", b.access)).status).toBe(200);
+  });
+
+  it("a token without a session id is refused", async () => {
+    const app = buildApp();
+    const buyer = await userWithAuth("buyer");
+    const legacy = jwt.sign({ role: "buyer" }, env.JWT_ACCESS_SECRET, {
+      subject: String(buyer.user._id),
+      expiresIn: "5m",
+    });
+    expect(
+      (await request(app).get(`${P}/me`).set("Authorization", `Bearer ${legacy}`)).status,
+    ).toBe(401);
+  });
+
+  it("on public routes an ended session is anonymous (an owner's draft disappears)", async () => {
+    const app = buildApp();
+    const org = await userWithAuth("organizer");
+    const draft = await request(app)
+      .post(`${P}/events`)
+      .set(org.headers)
+      .send({
+        title: "Draft",
+        venue: "Hall",
+        startsAt: new Date(Date.now() + 30 * 86_400_000),
+        salesOpenAt: new Date(Date.now() - 86_400_000),
+        salesCloseAt: new Date(Date.now() + 29 * 86_400_000),
+      });
+    const view = () => request(app).get(`${P}/events/${draft.body.event._id}`).set(org.headers);
+    expect((await view()).status).toBe(200);
+    await RefreshToken.updateMany({ familyId: org.sid }, { $set: { endedAt: new Date() } });
+    expect((await view()).status).toBe(404);
+  });
+});
+
+describe("refresh budgets: failures per IP, refreshes per session and per account", () => {
+  it("successful refreshes do not use the IP budget (people behind one shared IP)", async () => {
+    const app = buildApp({ env: { RATE_LIMIT_REFRESH_PER_IP: "2" } });
+    // Five people behind one office NAT refresh their sessions: none of them is limited.
+    for (let i = 0; i < 5; i++) {
+      const b = browser(await signUp(app, `nat${i}@example.com`));
+      expect((await refreshWith(app, b)).status).toBe(200);
+    }
+    // Failed attempts from that IP are what is counted.
+    for (let i = 0; i < 2; i++)
+      expect((await request(app).post(`${P}/auth/refresh`)).status).toBe(401);
+    expect((await request(app).post(`${P}/auth/refresh`)).status).toBe(429);
+  });
+
+  it("per session: over the limit is 429 and the session is left exactly as it was", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); // before the app: its limiters read this clock
+    const app = buildApp({ env: { RATE_LIMIT_REFRESH_PER_SESSION: "2" } });
+    let b = browser(await signUp(app, "tab@example.com"));
+    for (let i = 0; i < 2; i++) {
+      const res = await refreshWith(app, b);
+      expect(res.status).toBe(200);
+      b = { ...browser(res), cookie: browser(res).cookie };
+    }
+    const limited = await refreshWith(app, b);
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
+    // Not rotated, not ended: the same token and session work once the minute is over.
+    vi.setSystemTime(Date.now() + 2 * 60_000);
+    expect((await refreshWith(app, b)).status).toBe(200);
+  });
+
+  it("per account: all of one person's sessions together", async () => {
+    const app = buildApp({ env: { RATE_LIMIT_REFRESH_PER_ACCOUNT: "2" } });
+    const first = browser(await signUp(app, "devices@example.com"));
+    const second = browser(await logIn(app, "devices@example.com"));
+    const third = browser(await logIn(app, "devices@example.com"));
+    expect((await refreshWith(app, first)).status).toBe(200);
+    expect((await refreshWith(app, second)).status).toBe(200);
+    expect((await refreshWith(app, third)).status).toBe(429);
+    // Someone else on the same IP is unaffected.
+    const other = browser(await signUp(app, "neighbour@example.com"));
+    expect((await refreshWith(app, other)).status).toBe(200);
+  });
+
+  it("the defaults", () => {
+    const e = makeEnv({
+      RATE_LIMIT_REFRESH_PER_IP: undefined,
+      RATE_LIMIT_REFRESH_PER_SESSION: undefined,
+      RATE_LIMIT_REFRESH_PER_ACCOUNT: undefined,
+    });
+    expect([
+      e.RATE_LIMIT_REFRESH_PER_IP,
+      e.RATE_LIMIT_REFRESH_PER_SESSION,
+      e.RATE_LIMIT_REFRESH_PER_ACCOUNT,
+    ]).toEqual([60, 10, 30]);
   });
 });

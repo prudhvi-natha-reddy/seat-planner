@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useNavigate, Link } from "react-router-dom";
+import { useParams, Link } from "react-router-dom";
 import { MAX_SEATS_PER_ORDER } from "@ticketing/shared";
 import { useEvent, useSeats, useCreateHold, useMe } from "../api/hooks.js";
 import { useLiveSeats } from "../api/live.js";
@@ -11,6 +11,7 @@ import { IconArrowLeft, IconChevronUp, IconClose } from "../components/icons.jsx
 import { formatCents } from "../lib/money.js";
 import { dateParts } from "../lib/dates.js";
 import { keyForSelection } from "../lib/idempotency.js";
+import { openOrderPage } from "../lib/checkoutDocument.js";
 
 /** Turns a failed hold into something a buyer can act on. */
 function HoldError({ error }) {
@@ -20,7 +21,7 @@ function HoldError({ error }) {
       <Notice tone="warning" title="You already have a hold here">
         One hold per show at a time.{" "}
         {e?.orderId && (
-          <Link to={`/orders/${e.orderId}`} className="font-bold text-ink underline">
+          <Link to={`/orders/${e.orderId}`} reloadDocument className="font-bold text-ink underline">
             Go to your hold
           </Link>
         )}
@@ -273,7 +274,6 @@ function MobileBar({ count, total, notices, list, action }) {
 
 export function EventDetail() {
   const { id } = useParams();
-  const nav = useNavigate();
   const { data: me } = useMe();
   const event = useEvent(id);
   const seatsQ = useSeats(id);
@@ -366,7 +366,8 @@ export function EventDetail() {
         onSuccess: ({ order }) => {
           attemptRef.current = null;
           clear();
-          nav(`/orders/${order._id}`);
+          // A full page load: the order page's policy allows Razorpay's inline styles.
+          openOrderPage(order._id);
         },
         onError: (err) => {
           holdingRef.current = new Set();

@@ -5,6 +5,7 @@ import { validate } from "../../middleware/validate.js";
 import { authenticate, readAccessToken, verifyAccessToken } from "../../middleware/auth.js";
 import { CSRF_COOKIE, newCsrfToken } from "../../middleware/csrf.js";
 import { rateLimit } from "../../middleware/rateLimit.js";
+import { AppError } from "../../lib/errors.js";
 
 const REFRESH_COOKIE = "refresh_token";
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
@@ -21,8 +22,32 @@ export function createAuthRouter({ env, authService, limiters }) {
   const emailKey = (email) =>
     crypto.createHash("sha256").update(email).digest("base64url").slice(0, 22);
   const perEmail = rateLimit(limiters.loginPerEmail, (req) => emailKey(req.body.email));
-  // Each refresh is a database write. Its own budget, so busy tabs cannot use up the login budget.
-  const refreshPerIp = rateLimit(limiters.refreshPerIp, (req) => req.ip);
+  /**
+   * Refresh budgets (each refresh is a database write):
+   *  - per IP, FAILED refreshes only (no, unknown, expired or replayed token): the guessing and
+   *    flooding signal. Checked before any work, counted after a failure. Successful refreshes do
+   *    not count, so many people behind one shared IP (an office, a campus NAT) never share it;
+   *  - per session and per account, for tokens we know, checked before the token rotates (a
+   *    refused refresh leaves the session as it was).
+   */
+  const limitOrThrow = (limiter, key) => {
+    const { allowed, retryAfterMs } = limiter.hit(key);
+    if (allowed) return;
+    const retryAfterSeconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+    throw new AppError(429, "RATE_LIMITED", "Too many requests. Please wait and try again.", {
+      retryAfterSeconds,
+    });
+  };
+  const refreshFailuresBudget = (req, _res, next) => {
+    const { allowed, retryAfterMs } = limiters.refreshFailuresPerIp.peek(req.ip);
+    if (allowed) return next();
+    const retryAfterSeconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+    next(
+      new AppError(429, "RATE_LIMITED", "Too many requests. Please wait and try again.", {
+        retryAfterSeconds,
+      }),
+    );
+  };
   /** The caller's verified access token, or null (invalid or expired: logout relies on the cookie). */
   const accessClaims = (req) => {
     const token = readAccessToken(req.cookies, req.headers.authorization);
@@ -82,9 +107,20 @@ export function createAuthRouter({ env, authService, limiters }) {
 
   router.post(
     "/auth/refresh",
-    refreshPerIp,
+    refreshFailuresBudget,
     wrap(async (req, res) => {
-      const s = await authService.refresh(req.cookies?.[REFRESH_COOKIE]);
+      let s;
+      try {
+        s = await authService.refresh(req.cookies?.[REFRESH_COOKIE], {
+          beforeRotate: ({ sessionId, userId }) => {
+            limitOrThrow(limiters.refreshPerSession, sessionId);
+            limitOrThrow(limiters.refreshPerAccount, userId);
+          },
+        });
+      } catch (err) {
+        if (err.status === 401) limiters.refreshFailuresPerIp.hit(req.ip);
+        throw err;
+      }
       setSession(res, s);
       res.json({ user: s.user });
     }),

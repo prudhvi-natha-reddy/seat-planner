@@ -7,7 +7,16 @@ import { createServer } from "node:http";
 import request from "supertest";
 import jwt from "jsonwebtoken";
 import { io as ioClient } from "socket.io-client";
-import { startDb, stopDb, clearDb, buildApp, makeEnv, env, userWithAuth } from "./helpers.js";
+import {
+  startDb,
+  stopDb,
+  clearDb,
+  buildApp,
+  makeEnv,
+  env,
+  userWithAuth,
+  openSession,
+} from "./helpers.js";
 import { attachRealtime } from "../src/modules/realtime/realtime.js";
 import { emitOrderUpdated } from "../src/lib/seatEvents.js";
 import { RefreshToken } from "../src/modules/auth/refreshToken.model.js";
@@ -387,5 +396,65 @@ describe("per-IP cap on open connections", () => {
     expect(
       makeEnv({ SOCKET_MAX_CONNECTIONS_PER_IP: undefined }).SOCKET_MAX_CONNECTIONS_PER_IP,
     ).toBe(50);
+  });
+});
+
+describe("shared IP addresses: signed-in connections count per account", () => {
+  const refused = (url, headers) =>
+    connect(url, headers).then(
+      () => false,
+      () => true,
+    );
+  const cookieOf = (u) => ({ Cookie: `access_token=${u.headers.Authorization.slice(7)}` });
+
+  it("people signed in behind one IP are not limited by the anonymous per-IP cap", async () => {
+    const { url, realtime } = await startServer({ SOCKET_MAX_CONNECTIONS_PER_IP: "2" });
+    await connect(url);
+    await connect(url);
+    expect(await refused(url)).toBe(true); // anonymous: the IP cap applies
+    for (let i = 0; i < 4; i++) await connect(url, cookieOf(await userWithAuth("buyer")));
+    expect([...realtime.connectionsPerIp().values()]).toEqual([2]);
+    expect(realtime.connectionsPerAccount().size).toBe(4);
+    expect([...realtime.connectionsTotalPerIp().values()]).toEqual([6]);
+  });
+
+  it("one account has its own cap, across its sessions", async () => {
+    const { url } = await startServer({ SOCKET_MAX_CONNECTIONS_PER_ACCOUNT: "2" });
+    const sam = await userWithAuth("buyer");
+    const phone = await openSession(sam.user);
+    await connect(url, cookieOf(sam));
+    await connect(url, { Cookie: `access_token=${phone.token}` });
+    expect(await refused(url, cookieOf(sam))).toBe(true);
+    expect(await refused(url, { Cookie: `access_token=${phone.token}` })).toBe(true);
+    await connect(url, cookieOf(await userWithAuth("buyer"))); // another account is fine
+  });
+
+  it("everything from one IP has a ceiling, so accounts cannot be used to get around the cap", async () => {
+    const { url } = await startServer({ SOCKET_MAX_CONNECTIONS_PER_IP_TOTAL: "3" });
+    for (let i = 0; i < 3; i++) await connect(url, cookieOf(await userWithAuth("buyer")));
+    expect(await refused(url, cookieOf(await userWithAuth("buyer")))).toBe(true);
+    expect(await refused(url)).toBe(true);
+  });
+
+  it("an expired token counts as anonymous (the IP cap)", async () => {
+    const { url, realtime } = await startServer({ SOCKET_MAX_CONNECTIONS_PER_IP: "1" });
+    const sam = await userWithAuth("buyer");
+    const expired = jwt.sign({ role: "buyer", sid: sam.sid }, env.JWT_ACCESS_SECRET, {
+      subject: String(sam.user._id),
+      expiresIn: -10,
+    });
+    await connect(url, { Cookie: `access_token=${expired}` });
+    expect(await refused(url)).toBe(true);
+    expect(realtime.connectionsPerAccount().size).toBe(0);
+  });
+
+  it("the defaults: 20 per account, 1,000 per IP in all", () => {
+    const e = makeEnv({
+      SOCKET_MAX_CONNECTIONS_PER_ACCOUNT: undefined,
+      SOCKET_MAX_CONNECTIONS_PER_IP_TOTAL: undefined,
+    });
+    expect([e.SOCKET_MAX_CONNECTIONS_PER_ACCOUNT, e.SOCKET_MAX_CONNECTIONS_PER_IP_TOTAL]).toEqual([
+      20, 1000,
+    ]);
   });
 });

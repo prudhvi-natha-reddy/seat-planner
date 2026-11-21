@@ -50,20 +50,45 @@ export function createApp({
     holdsPerIp: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_HOLDS_PER_IP }),
     checkoutPerUser: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_CHECKOUT_PER_USER }),
     scansPerStaff: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_SCANS_PER_STAFF }),
-    refreshPerIp: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_REFRESH_PER_IP }),
+    refreshFailuresPerIp: createRateLimiter({
+      windowMs: minute,
+      max: env.RATE_LIMIT_REFRESH_PER_IP,
+    }),
+    refreshPerSession: createRateLimiter({
+      windowMs: minute,
+      max: env.RATE_LIMIT_REFRESH_PER_SESSION,
+    }),
+    refreshPerAccount: createRateLimiter({
+      windowMs: minute,
+      max: env.RATE_LIMIT_REFRESH_PER_ACCOUNT,
+    }),
     webhookPerIp: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_WEBHOOK_PER_IP }),
   };
   // The API only ever returns JSON (and one SVG, the QR code), never a page: a policy that allows
   // nothing means a response opened directly in a browser cannot run or load anything, or be framed.
-  // The web app's own policy is in apps/web/csp.js.
+  // The web app's own policy is in apps/web/securityHeaders.js. The full header list, with each
+  // header's purpose and test, is in docs/security-review.md ("Security headers").
   app.use(
     helmet({
       contentSecurityPolicy: {
         useDefaults: false,
         directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
       },
+      strictTransportSecurity: false, // sent below, only where it is true
+      // Same answer as frame-ancestors 'none', for browsers that only know this header.
+      xFrameOptions: { action: "deny" },
     }),
   );
+  // HSTS ("only ever use HTTPS for this site") only on HTTPS answers in production. req.secure is
+  // true for a direct TLS connection, or behind a trusted proxy (TRUST_PROXY) that says
+  // X-Forwarded-Proto: https. Sent over plain HTTP, or from a development machine, it would be
+  // either ignored or wrong.
+  if (env.NODE_ENV === "production") {
+    app.use((req, res, next) => {
+      if (req.secure) res.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+      next();
+    });
+  }
   // API answers are per user (orders, tickets, sessions): no browser or proxy may store them.
   // A route can still choose its own Cache-Control.
   app.use("/api", (_req, res, next) => {

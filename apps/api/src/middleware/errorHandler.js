@@ -24,6 +24,10 @@ export function errorHandler(err, _req, res, _next) {
     });
   }
   if (err instanceof AppError) {
+    // Thrown rate limits (not only the rateLimit middleware) tell the client when to come back.
+    if (err.status === 429 && err.details?.retryAfterSeconds) {
+      res.set("Retry-After", String(err.details.retryAfterSeconds));
+    }
     return res
       .status(err.status)
       .json({ error: { code: err.code, message: err.message, ...(err.details ?? {}) } });

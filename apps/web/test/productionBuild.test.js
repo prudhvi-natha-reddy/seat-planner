@@ -7,7 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, preview } from "vite";
-import { CSP_DIRECTIVES, CONTENT_SECURITY_POLICY, SECURITY_HEADERS } from "../securityHeaders.js";
+import {
+  CSP_DIRECTIVES,
+  CHECKOUT_CSP_DIRECTIVES,
+  CONTENT_SECURITY_POLICY,
+  CHECKOUT_CONTENT_SECURITY_POLICY,
+  isCheckoutPath,
+  securityHeadersFor,
+} from "../securityHeaders.js";
 
 const WEB = fileURLToPath(new URL("..", import.meta.url));
 const REPO_ENV = fileURLToPath(new URL("../../../.env", import.meta.url));
@@ -88,32 +95,53 @@ describe("production bundle", () => {
 });
 
 describe("Content-Security-Policy", () => {
-  const external = () =>
-    Object.values(CSP_DIRECTIVES)
+  const POLICIES = { strict: CSP_DIRECTIVES, checkout: CHECKOUT_CSP_DIRECTIVES };
+  const external = (d) =>
+    Object.values(d)
       .flat()
       .filter((v) => /^https?:/.test(v));
 
   it("allows exactly the two Razorpay Checkout origins, each only where it is needed", () => {
-    expect([...new Set(external())].sort()).toEqual([
-      "https://api.razorpay.com",
-      "https://checkout.razorpay.com",
-    ]);
-    expect(CSP_DIRECTIVES["script-src"]).toEqual(["'self'", "https://checkout.razorpay.com"]);
-    expect(CSP_DIRECTIVES["frame-src"]).toEqual(["https://api.razorpay.com"]);
-    expect(CSP_DIRECTIVES["connect-src"]).toEqual(["'self'"]);
+    for (const [name, d] of Object.entries(POLICIES)) {
+      expect([...new Set(external(d))].sort(), name).toEqual([
+        "https://api.razorpay.com",
+        "https://checkout.razorpay.com",
+      ]);
+      expect(d["script-src"], name).toEqual(["'self'", "https://checkout.razorpay.com"]);
+      expect(d["frame-src"], name).toEqual(["https://api.razorpay.com"]);
+      // Razorpay's telemetry stays blocked; checkout and payment do not need it.
+      expect(d["connect-src"], name).toEqual(["'self'"]);
+    }
   });
 
-  it("scripts stay strict; nothing may frame the app; no plugins; no base or form hijacking", () => {
-    expect(CONTENT_SECURITY_POLICY).not.toMatch(/script-src[^;]*'unsafe-(inline|eval)'/);
-    expect(CONTENT_SECURITY_POLICY).not.toMatch(/\*/);
-    expect(CSP_DIRECTIVES["frame-ancestors"]).toEqual(["'none'"]);
-    expect(CSP_DIRECTIVES["object-src"]).toEqual(["'none'"]);
-    expect(CSP_DIRECTIVES["base-uri"]).toEqual(["'none'"]);
-    expect(CSP_DIRECTIVES["form-action"]).toEqual(["'self'"]);
-    expect(CSP_DIRECTIVES["default-src"]).toEqual(["'self'"]);
+  it("inline styles only on the order page, and only styles; scripts never", () => {
+    expect(CSP_DIRECTIVES["style-src"]).toEqual(["'self'"]);
+    expect(CHECKOUT_CSP_DIRECTIVES["style-src"]).toEqual(["'self'", "'unsafe-inline'"]);
+    // The two policies differ in style-src and nothing else.
+    const without = (d) => Object.fromEntries(Object.entries(d).filter(([k]) => k !== "style-src"));
+    expect(without(CHECKOUT_CSP_DIRECTIVES)).toEqual(without(CSP_DIRECTIVES));
+    for (const policy of [CONTENT_SECURITY_POLICY, CHECKOUT_CONTENT_SECURITY_POLICY]) {
+      expect(policy).not.toMatch(/script-src[^;]*'unsafe-(inline|eval|hashes)'/);
+      expect(policy).not.toMatch(/default-src[^;]*'unsafe-/);
+    }
+    expect(["/orders/abc", "/orders/abc/"].every(isCheckoutPath)).toBe(true);
+    for (const path of ["/", "/events/abc", "/tickets", "/admin/orders/abc", "/orders/abc/x"]) {
+      expect(isCheckoutPath(path), path).toBe(false);
+    }
   });
 
-  it("the production build is served with the policy and the other security headers", async () => {
+  it("nothing may frame the app; no plugins; no base or form hijacking; no wildcards", () => {
+    for (const [name, d] of Object.entries(POLICIES)) {
+      expect(d["frame-ancestors"], name).toEqual(["'none'"]);
+      expect(d["object-src"], name).toEqual(["'none'"]);
+      expect(d["base-uri"], name).toEqual(["'none'"]);
+      expect(d["form-action"], name).toEqual(["'self'"]);
+      expect(d["default-src"], name).toEqual(["'self'"]);
+    }
+    expect(CONTENT_SECURITY_POLICY + CHECKOUT_CONTENT_SECURITY_POLICY).not.toMatch(/\*/);
+  });
+
+  it("the production build is served with the right policy for each page, and the other headers", async () => {
     const server = await preview({
       root: WEB,
       logLevel: "silent",
@@ -122,15 +150,39 @@ describe("Content-Security-Policy", () => {
     });
     try {
       const { port } = server.httpServer.address();
-      for (const path of ["/", "/events/abc", "/orders/abc"]) {
+      const expected = {
+        "/": CONTENT_SECURITY_POLICY,
+        "/events/abc": CONTENT_SECURITY_POLICY,
+        "/tickets": CONTENT_SECURITY_POLICY,
+        "/admin/orders/abc": CONTENT_SECURITY_POLICY,
+        "/orders/abc": CHECKOUT_CONTENT_SECURITY_POLICY,
+      };
+      for (const [path, policy] of Object.entries(expected)) {
         const res = await fetch(`http://localhost:${port}${path}`);
         expect(res.status, path).toBe(200);
-        for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+        expect(res.headers.get("content-security-policy"), path).toBe(policy);
+        for (const [name, value] of Object.entries(securityHeadersFor(path))) {
           expect(res.headers.get(name), `${name} on ${path}`).toBe(value);
         }
+        // HSTS is the TLS terminator's job, in production only (Phase 10's Caddy).
+        expect(res.headers.get("strict-transport-security"), path).toBeNull();
       }
     } finally {
       await new Promise((resolve) => server.httpServer.close(resolve));
+    }
+  });
+});
+
+describe("only production builds can be made", () => {
+  it("a development-mode build (which would keep the demo hint) is refused", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "seat-planner-devbuild-"));
+    try {
+      await expect(
+        build({ root: WEB, mode: "development", logLevel: "silent", build: { outDir: dir } }),
+      ).rejects.toThrow(/only production builds/);
+      expect(await readdir(dir)).toEqual([]); // nothing was written
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

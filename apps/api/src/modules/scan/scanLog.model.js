@@ -24,6 +24,7 @@ scanLogSchema.index({ ticketId: 1 });
 // `_id` last: lists sort by { field, _id } (a stable page order), and the index then gives that
 // order directly instead of an in-memory sort (Phase 9 step 3).
 scanLogSchema.index({ staffId: 1, scannedAt: -1, _id: -1 });
-scanLogSchema.index({ eventId: 1, scannedAt: -1, _id: -1 });
+// An event's scans (Phase 8). No list sorts by it, so no `_id` tiebreaker.
+scanLogSchema.index({ eventId: 1, scannedAt: -1 });
 
 export const ScanLog = mongoose.model("ScanLog", scanLogSchema);

@@ -8,10 +8,16 @@ import { requireRole } from "../src/middleware/requireRole.js";
 import { errorHandler } from "../src/middleware/errorHandler.js";
 import { env } from "./helpers.js";
 
+// A unit test of the role rule, without a database: the session check (tested in security.test.js)
+// is replaced by one that says "open".
+const sessionOpen = async () => true;
 const app = express();
 app.use(cookieParser());
-app.get("/organizer-only", authenticate(env.JWT_ACCESS_SECRET), requireRole("organizer"), (_q, r) =>
-  r.json({ ok: true }),
+app.get(
+  "/organizer-only",
+  authenticate(env.JWT_ACCESS_SECRET, { sessionOpen }),
+  requireRole("organizer"),
+  (_q, r) => r.json({ ok: true }),
 );
 app.use(errorHandler);
 

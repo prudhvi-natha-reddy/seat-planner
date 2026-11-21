@@ -31,8 +31,12 @@ export const SUPERSEDED_INDEXES = {
   users: ["role_1_createdAt_-1", "createdAt_-1"],
   orders: ["userId_1_createdAt_-1", "createdAt_-1", "refund.status_1_createdAt_-1"],
   auditlogs: ["at_-1", "targetType_1_targetId_1_at_-1", "actorId_1_at_-1", "action_1_at_-1"],
-  organizerapplications: ["userId_1_createdAt_-1", "status_1_createdAt_-1"],
-  scanlogs: ["staffId_1_scannedAt_-1", "eventId_1_scannedAt_-1"],
+  // Step 5 (clarification 7): `_id` kept only where a list sorts by it, so these two step-3
+  // versions go back to their earlier form.
+  organizerapplications: ["status_1_createdAt_-1", "userId_1_createdAt_-1__id_-1"],
+  scanlogs: ["staffId_1_scannedAt_-1", "eventId_1_scannedAt_-1__id_-1"],
+  // Phase 9 step 5: the session check needs endedAt in the index.
+  refreshtokens: ["familyId_1"],
 };
 
 async function dropSupersededIndexes() {

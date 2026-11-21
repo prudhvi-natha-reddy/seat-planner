@@ -11,6 +11,7 @@ import { startOutboxWorker } from "./modules/outbox/outbox.js";
 import { createOutboxHandlers } from "./modules/outbox/outbox.handlers.js";
 import { createMailer } from "./lib/mailer.js";
 import { productionStartupChecks } from "./lib/demoGuard.js";
+import { startRetentionTask } from "./lib/retention.js";
 
 /**
  * Starts the whole API process: database (indexes built before traffic), production checks, Redis
@@ -41,6 +42,8 @@ export async function startApi({ env, razorpay, mailer, logger = defaultLogger }
   mailer ??= createMailer(env);
   const payments = createPaymentsService({ razorpay, env });
   const sweeper = startHoldSweeper({ intervalMs: env.HOLD_SWEEP_INTERVAL_MS });
+  // Deletes webhook summaries past their retention period (lib/retention.js).
+  const retention = startRetentionTask({ intervalMs: env.RETENTION_INTERVAL_MS });
   // Refunds, emails and payment reconciliation decided inside transactions run here, with retries.
   const outbox = startOutboxWorker({
     intervalMs: env.OUTBOX_INTERVAL_MS,
@@ -80,6 +83,7 @@ export async function startApi({ env, razorpay, mailer, logger = defaultLogger }
         }
       };
       await step("hold sweeper", () => sweeper.stop());
+      await step("retention purge", () => retention.stop());
       await step("outbox worker", () => outbox.stop());
       await step("realtime and HTTP server", () => realtime.close());
       await step("database", () => disconnectDb());

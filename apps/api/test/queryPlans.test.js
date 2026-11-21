@@ -17,6 +17,7 @@ import { runOutboxOnce } from "../src/modules/outbox/outbox.js";
 import { sweepExpiredHolds } from "../src/modules/holds/holds.service.js";
 import { liveSessionUser } from "../src/modules/auth/auth.service.js";
 import { loadSeatStatuses } from "../src/modules/seats/seats.service.js";
+import { purgeWebhookSummaries } from "../src/lib/retention.js";
 import { SUPERSEDED_INDEXES, ensureIndexes } from "../src/lib/db.js";
 import { Order } from "../src/modules/orders/order.model.js";
 import { SeatHold } from "../src/modules/holds/seatHold.model.js";
@@ -125,6 +126,82 @@ describe("query plans", () => {
     expect(has("events", (q) => q.filter?.status === "published" && q.sort)).toBe(true);
     // The live-update handshake's session check.
     expect(has("refreshtokens", (q) => "familyId" in (q.filter ?? {}))).toBe(true);
+  });
+});
+
+/** Every index the app's schemas declare: { collection, name, keys, options }. */
+const declaredIndexes = () =>
+  Object.values(mongoose.models).flatMap((m) =>
+    m.schema.indexes().map(([keys, options]) => ({
+      collection: m.collection.collectionName,
+      name:
+        options.name ??
+        Object.entries(keys)
+          .map(([k, v]) => `${k}_${v}`)
+          .join("_"),
+      keys,
+      options,
+    })),
+  );
+const usedBy = (collection, name) =>
+  plans.filter((p) => p.q.collection === collection && p.indexNames.includes(name));
+
+describe("index design (agreed clarifications 7 and 9)", () => {
+  it("`_id` ends an index only where a list sorts by { field, _id } through that index", () => {
+    const withTiebreak = declaredIndexes().filter((i) => {
+      const keys = Object.keys(i.keys);
+      return keys.length > 1 && keys.at(-1) === "_id";
+    });
+    expect(withTiebreak.length).toBeGreaterThanOrEqual(12);
+    const unjustified = withTiebreak
+      .filter((i) => !usedBy(i.collection, i.name).some((p) => p.q.sort && "_id" in p.q.sort))
+      .map((i) => `${i.collection}.${i.name}`);
+    expect(unjustified).toEqual([]);
+  });
+
+  /**
+   * Partial indexes that only enforce uniqueness: no query is meant to read through them, the
+   * database just refuses a second document. Every other partial index must be used by a real
+   * query, which proves the query's predicate falls inside the index's filter.
+   */
+  const CONSTRAINT_ONLY = {
+    uniq_pending_application: "one PENDING application per user (insert refused)",
+    uniq_active_hold_per_user_event: "one active hold per user per event (insert refused)",
+  };
+  it("every partial index is used by the queries it is for (the predicates match its filter)", () => {
+    // TTL indexes are read by MongoDB's TTL monitor, not by queries (retention.test.js covers them).
+    const partial = declaredIndexes().filter(
+      (i) => i.options.partialFilterExpression && i.options.expireAfterSeconds === undefined,
+    );
+    expect(partial.length).toBeGreaterThanOrEqual(10);
+    const unused = partial
+      .filter((i) => !CONSTRAINT_ONLY[i.name] && usedBy(i.collection, i.name).length === 0)
+      .map((i) => `${i.collection}.${i.name} ${JSON.stringify(i.options.partialFilterExpression)}`);
+    expect(unused).toEqual([]);
+  });
+
+  it("the per-request session check reads { familyId, endedAt } (an ended session: no fetches)", () => {
+    expect(
+      usedBy("refreshtokens", "familyId_1_endedAt_1").some((p) => "endedAt" in (p.q.filter ?? {})),
+    ).toBe(true);
+  });
+
+  it("the payment lookups read their own partial index, by name", () => {
+    const via = (collection, name, test) =>
+      usedBy(collection, name).some((p) => test(p.q.filter ?? {}));
+    expect(via("orders", "uniq_provider_order", (f) => f.providerOrderId?.$type === "string")).toBe(
+      true,
+    );
+    expect(via("outboxjobs", "uniq_outbox_dedupe", (f) => f.dedupeKey?.$type === "string")).toBe(
+      true,
+    );
+    expect(
+      via(
+        "orders",
+        "refund.providerPaymentId_1",
+        (f) => f["refund.providerPaymentId"]?.$type === "string",
+      ),
+    ).toBe(true);
   });
 });
 
@@ -293,5 +370,8 @@ async function everyFlow() {
   await request(app).post(`${P}/webhooks/razorpay`).set(rw.headers).send(rw.body);
   await api("get", `/admin/orders/${h3.body.order._id}`, admin.headers);
   await api("get", `/admin/audit?actorId=${admin.user._id}`, admin.headers);
+
+  // Retention: the purge of webhook summaries past 90 days (here, none are that old).
+  await purgeWebhookSummaries();
   await api("get", `/admin/audit?targetType=order&targetId=${h3.body.order._id}`, admin.headers);
 }

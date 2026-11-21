@@ -10,12 +10,19 @@ export const requireCsp = process.env.E2E_REQUIRE_CSP === "1";
 
 let documentsWithPolicy = 0;
 /**
- * Blocked on purpose, reported but not a failure: Razorpay Checkout's telemetry beacon. Payment works
- * without it (proved by e2e/purchase.mjs under the policy), so the policy does not allow it.
- * Anything else blocked fails the run.
+ * Blocked on purpose, reported but not a failure. Checkout and payment work without them (proved by
+ * e2e/purchase.mjs under the policy), so the policy does not allow them:
+ *  - Razorpay Checkout's telemetry beacon (lumberjack.razorpay.com; to stay blocked, agreed);
+ *  - Razorpay's risk-detection script (cdn.razorpay.com/static/cx/razorpay-risk-detection/),
+ *    first requested by checkout.js on 2026-11-22; whether live mode needs it is an open decision
+ *    (docs/security-review.md, SR-21).
+ * Anything else blocked fails the run, and the summary names whatever was blocked.
  */
 const EXPECTED = [
   (v) => v.directive === "connect-src" && v.blocked.startsWith("https://lumberjack.razorpay.com/"),
+  (v) =>
+    v.directive.startsWith("script-src") &&
+    v.blocked.startsWith("https://cdn.razorpay.com/static/cx/razorpay-risk-detection/"),
 ];
 const expectedSeen = new Set();
 

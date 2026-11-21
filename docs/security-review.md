@@ -3,7 +3,63 @@
 Every finding has a severity, the affected area, the evidence, the remediation and a regression
 test, and a status: **fixed**, **accepted risk** (with the reason) or **unresolved** (with the plan).
 Severity: critical (direct compromise), high (likely abuse with real impact), medium (needs
-conditions or has limited impact), low (defence in depth).
+conditions or has limited impact), low (defence in depth). Performance (PF) and memory (MS)
+findings use the same scale for their impact.
+
+## Final status (end of Phase 9, 2026-11-22)
+
+The nine decisions proposed in steps 2 and 3 were agreed on 2026-11-22 with clarifications, built in
+step 5 (below). The final configuration (headers, CSP, rate limits, session revocation, indexes,
+retention) is in "Reference" at the end.
+
+| ID    | Severity | Finding                                                     | Final status                      |
+| ----- | -------- | ----------------------------------------------------------- | --------------------------------- |
+| SR-1  | High     | Demo seed could create known-password admins in production  | Fixed (step 1)                    |
+| SR-2  | Medium   | Demo login shown to every organizer                         | Fixed (step 1; SR-9, SR-27)       |
+| SR-3  | Medium   | Demo accounts usable in production                          | Fixed (step 1)                    |
+| SR-4  | Low      | `create-user` accepted weak passwords for elevated accounts | Fixed (step 1)                    |
+| SR-5  | High     | Live connections outlived logout and role changes           | Fixed (step 2; HTTP too: SR-22)   |
+| SR-6  | Medium   | No per-IP connection cap                                    | Fixed (step 2; shared IPs: SR-24) |
+| SR-7  | Medium   | Webhook not rate limited                                    | Fixed (step 2)                    |
+| SR-8  | Medium   | No Content-Security-Policy                                  | Fixed (step 2; narrowed: SR-26)   |
+| SR-9  | Medium   | Demo hint depended on `NODE_ENV`; bundle check manual       | Fixed (step 2)                    |
+| SR-10 | Low      | Body-parser errors answered 500                             | Fixed (step 2)                    |
+| SR-11 | Low      | JWT algorithm not pinned                                    | Fixed (step 2)                    |
+| SR-12 | Low      | API answers cacheable; page-style CSP                       | Fixed (step 2)                    |
+| SR-13 | Low      | `/auth/refresh` not rate limited                            | Fixed (step 2; shared IPs: SR-23) |
+| SR-14 | Low      | Logout without the refresh cookie left the session open     | Fixed (step 2)                    |
+| SR-15 | Low      | CORS origin list not trimmed                                | Fixed (step 2)                    |
+| SR-16 | Low      | Sign-up reveals registered emails                           | Accepted risk                     |
+| SR-17 | Low      | `style-src 'unsafe-inline'` on every page                   | Superseded by SR-26 (fixed)       |
+| SR-18 | Low      | Cookies without the `__Host-` prefix                        | Accepted risk                     |
+| SR-19 | Low      | HTTP role changes wait for the next token refresh           | Accepted risk (agreed in Phase 8) |
+| SR-20 | Medium   | Limits, caps and revocation live in one process             | Unresolved: Phase 10 (Redis)      |
+| SR-21 | Low      | Razorpay's risk-detection script blocked by the CSP         | Unresolved: your decision         |
+| SR-22 | Medium   | Access tokens outlived their ended session (HTTP)           | Fixed (step 5)                    |
+| SR-23 | Low      | Refresh budget shared behind one IP                         | Fixed (step 5)                    |
+| SR-24 | Low      | Live-connection cap shared behind one IP                    | Fixed (step 5)                    |
+| SR-25 | Low      | HSTS over plain HTTP; `X-Frame-Options` disagreed with CSP  | Fixed (step 5)                    |
+| SR-26 | Low      | Inline styles allowed on every page                         | Fixed (step 5): order page only   |
+| SR-27 | Low      | A development-mode build kept the demo hint                 | Fixed (step 5)                    |
+| PF-1  | High     | Payment lookups read whole collections                      | Fixed (step 3)                    |
+| PF-2  | Medium   | Paginated lists sorted in memory                            | Fixed (step 3; revised: PF-8)     |
+| PF-3  | Low      | Seat map sorted in memory                                   | Fixed (step 3)                    |
+| PF-4  | Low      | Support desk read whole collections                         | Fixed (step 3)                    |
+| PF-5  | Low      | Stats and page counts read whole collections                | Fixed (step 3)                    |
+| PF-6  | Low      | Free-text search                                            | Accepted risk                     |
+| PF-7  | Low      | Small in-memory sorts                                       | Accepted risk                     |
+| PF-8  | Low      | A partial index unused by its query; two needless `_id`     | Fixed (step 5)                    |
+| MS-1  | Medium   | Shutdown untested; one failure ended it half-way            | Fixed (step 4)                    |
+| MS-2  | Low      | Razorpay calls left 10-second timers                        | Fixed (step 4)                    |
+| MS-3  | Low      | Disconnected sockets' join budgets kept                     | Fixed (step 4)                    |
+| MS-4  | Low      | Login limiter memory under a flood                          | Fixed (step 4)                    |
+| MS-5  | Low      | Records with no retention period                            | Fixed (step 5), as decided        |
+| MS-6  | Low      | Stored job errors could hold an email address               | Fixed (step 5)                    |
+
+Open for you: SR-21 (the risk-detection script) and the financial-records retention period (MS-5).
+Open for Phase 10: SR-20.
+
+## Steps 1 and 2: findings
 
 | ID    | Severity | Area                                        | Status                 |
 | ----- | -------- | ------------------------------------------- | ---------------------- |
@@ -23,7 +79,7 @@ conditions or has limited impact), low (defence in depth).
 | SR-14 | Low      | Auth: logout without the refresh cookie     | Fixed (Phase 9 step 2) |
 | SR-15 | Low      | API: CORS origin list not trimmed           | Fixed (Phase 9 step 2) |
 | SR-16 | Low      | Auth: sign-up reveals registered emails     | Accepted risk          |
-| SR-17 | Low      | CSP: `style-src 'unsafe-inline'`            | Accepted risk          |
+| SR-17 | Low      | CSP: `style-src 'unsafe-inline'`            | Superseded by SR-26    |
 | SR-18 | Low      | Cookies: no `__Host-` prefix                | Accepted risk          |
 | SR-19 | Low      | HTTP: role change waits for token refresh   | Accepted risk (agreed) |
 | SR-20 | Medium   | Limits and revocation are per process       | Unresolved (Phase 10)  |
@@ -175,19 +231,19 @@ listed in `docs/decisions.md`, Phase 9 step 2).
   hot reload needs inline scripts). The directives, each verified by running the complete checkout
   under the enforced policy:
 
-  | Directive         | Value                                  | Why                                                                                                                               |
-  | ----------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-  | `default-src`     | `'self'`                               | Anything not listed below: our origin only                                                                                        |
-  | `script-src`      | `'self' https://checkout.razorpay.com` | Our bundle; Razorpay's `checkout.js`, loaded when the buyer presses Pay. No inline, no eval                                       |
-  | `style-src`       | `'self' 'unsafe-inline'`               | Our CSS; `checkout.js` injects a `<style>` element and style attributes (SR-17)                                                   |
-  | `img-src`         | `'self' data:`                         | Our images and QR codes (same origin); the `data:` favicon                                                                        |
-  | `font-src`        | `'self'`                               | Bundled fonts                                                                                                                     |
-  | `connect-src`     | `'self'`                               | API and Socket.io (same origin). Razorpay's telemetry (`lumberjack.razorpay.com`) is blocked on purpose: payment works without it |
-  | `frame-src`       | `https://api.razorpay.com`             | The Checkout iframe                                                                                                               |
-  | `object-src`      | `'none'`                               | No plugins                                                                                                                        |
-  | `base-uri`        | `'none'`                               | No `<base>` hijacking of relative URLs                                                                                            |
-  | `form-action`     | `'self'`                               | Forms post only to us (Checkout's bank step runs in Razorpay's own window)                                                        |
-  | `frame-ancestors` | `'none'`                               | Nobody may frame the app (clickjacking)                                                                                           |
+  | Directive         | Value                                                    | Why                                                                                                                               |
+  | ----------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+  | `default-src`     | `'self'`                                                 | Anything not listed below: our origin only                                                                                        |
+  | `script-src`      | `'self' https://checkout.razorpay.com`                   | Our bundle; Razorpay's `checkout.js`, loaded when the buyer presses Pay. No inline, no eval                                       |
+  | `style-src`       | `'self'` (order pages: `'self' 'unsafe-inline'`, step 5) | Our CSS; on the order page also the `<style>` element and style attributes `checkout.js` injects (SR-26)                          |
+  | `img-src`         | `'self' data:`                                           | Our images and QR codes (same origin); the `data:` favicon                                                                        |
+  | `font-src`        | `'self'`                                                 | Bundled fonts                                                                                                                     |
+  | `connect-src`     | `'self'`                                                 | API and Socket.io (same origin). Razorpay's telemetry (`lumberjack.razorpay.com`) is blocked on purpose: payment works without it |
+  | `frame-src`       | `https://api.razorpay.com`                               | The Checkout iframe                                                                                                               |
+  | `object-src`      | `'none'`                                                 | No plugins                                                                                                                        |
+  | `base-uri`        | `'none'`                                                 | No `<base>` hijacking of relative URLs                                                                                            |
+  | `form-action`     | `'self'`                                                 | Forms post only to us (Checkout's bank step runs in Razorpay's own window)                                                        |
+  | `frame-ancestors` | `'none'`                                                 | Nobody may frame the app (clickjacking)                                                                                           |
 
   Also: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`,
   `Permissions-Policy: camera=(self), microphone=(), geolocation=()` (the scanner needs the camera).
@@ -271,8 +327,10 @@ listed in `docs/decisions.md`, Phase 9 step 2).
   behaviour; the route is rate limited per IP (`RATE_LIMIT_AUTH_PER_IP`). Revisit if email
   verification is added.
 
-## SR-17 (accepted risk): `style-src 'unsafe-inline'`
+## SR-17 (superseded by SR-26 in step 5): `style-src 'unsafe-inline'`
 
+- **Step 5:** narrowed to documents loaded at the order page; every other page is `style-src 'self'`
+  (SR-26). The reasoning below still holds for the order page.
 - **Severity:** Low. **Why accepted:** required by Razorpay Checkout (SR-8 evidence); a hash would break
   whenever Razorpay changes its CSS and `checkout.js` does not take a nonce. Injected CSS cannot run
   script; scripts stay strict.
@@ -402,13 +460,13 @@ and mail connections, in the API and the web client. Two tests then prove the re
 and each cleanup was removed in turn to check a test fails without it (14 mutations, all caught after
 one test was strengthened).
 
-| ID   | Severity | Area                                             | Status                     |
-| ---- | -------- | ------------------------------------------------ | -------------------------- |
-| MS-1 | Medium   | Shutdown sequence (`server.js`, `dev-memory.js`) | Fixed                      |
-| MS-2 | Low      | Razorpay client: request timers                  | Fixed                      |
-| MS-3 | Low      | Live updates: join budget per socket             | Fixed                      |
-| MS-4 | Low      | Login limiter: memory under a flood              | Fixed                      |
-| MS-5 | Low      | Stored records with no retention period          | Unresolved (your decision) |
+| ID   | Severity | Area                                             | Status         |
+| ---- | -------- | ------------------------------------------------ | -------------- |
+| MS-1 | Medium   | Shutdown sequence (`server.js`, `dev-memory.js`) | Fixed          |
+| MS-2 | Low      | Razorpay client: request timers                  | Fixed          |
+| MS-3 | Low      | Live updates: join budget per socket             | Fixed          |
+| MS-4 | Low      | Login limiter: memory under a flood              | Fixed          |
+| MS-5 | Low      | Stored records with no retention period          | Fixed (step 5) |
 
 **Reviewed, no finding:**
 
@@ -491,7 +549,7 @@ fails (agreed clarification 7).
   at the cap (measured).
 - **Regression test:** `rateLimit.test.js` and `auth.test.js` (the per-email limit still applies).
 
-## MS-5 (unresolved, needs your decision): records with no retention period
+## MS-5 (decided 2026-11-22, built in step 5): records with no retention period
 
 - **Severity:** Low (disk, not memory). Refresh tokens and holds expire through TTL indexes. Finished
   outbox jobs (about three per order), webhook-event records (several per payment) and scan logs
@@ -499,3 +557,269 @@ fails (agreed clarification 7).
 - **Proposal, not built:** TTL indexes deleting `DONE` outbox jobs and webhook-event records 90 days
   after they finish, keeping `FAILED` jobs until a person deals with them. This changes what support
   can see about old orders, so it is yours to decide.
+- **Decided (2026-11-22) and built:** see "MS-5: retention, as decided" under step 5.
+
+## Step 5: the agreed clarifications (2026-11-22)
+
+The nine decisions proposed in steps 2 and 3 were agreed on 2026-11-22 with clarifications, and the
+retention question (MS-5) was decided. Building the clarifications produced the findings below;
+each is mutation-checked like the others (27 safeguards removed in turn, all caught).
+
+| ID    | Severity | Area                                                  | Status                     |
+| ----- | -------- | ----------------------------------------------------- | -------------------------- |
+| SR-21 | Low      | CSP: Razorpay's risk-detection script                 | Unresolved (your decision) |
+| SR-22 | Medium   | HTTP: access tokens outlived their ended session      | Fixed                      |
+| SR-23 | Low      | Refresh limit shared by everyone behind one IP        | Fixed                      |
+| SR-24 | Low      | Live-connection cap shared by everyone behind one IP  | Fixed                      |
+| SR-25 | Low      | Headers: HSTS over plain HTTP; X-Frame-Options        | Fixed                      |
+| SR-26 | Low      | CSP: inline styles allowed on every page              | Fixed (was SR-17)          |
+| SR-27 | Low      | Web build: a non-production mode kept the demo hint   | Fixed                      |
+| PF-8  | Low      | Indexes: one unused partial index, two needless `_id` | Fixed                      |
+| MS-6  | Low      | Outbox: stored errors could hold an email address     | Fixed                      |
+
+### SR-21 (unresolved, needs your decision): Razorpay's risk-detection script is blocked
+
+- **Evidence:** on 2026-11-22 `checkout.js` requested
+  `https://cdn.razorpay.com/static/cx/razorpay-risk-detection/bundle.js` on one of two checkout
+  loads (it was not requested on 2026-11-21; Checkout's URL carries a `traffic_env` parameter, so
+  Razorpay appears to be rolling it out to part of its traffic). `script-src` does not allow
+  `cdn.razorpay.com`, so it was blocked. The complete test-mode flow (pay, tickets, email, a declined
+  payment, release) passed with it blocked, so it is not required for checkout or payment there.
+- **Why it is your decision:** a risk-detection script plausibly feeds Razorpay's fraud scoring,
+  which only live mode exercises; blocking it could mean more declined or challenged live payments.
+  Razorpay publishes no CSP list (searched; only third-party advice, which allows all of
+  `*.razorpay.com`). Allowing it adds an external origin to `script-src` on the order page only.
+- **Now:** blocked; `e2e/csp.mjs` reports it as a known block (like the telemetry beacon) and fails
+  on anything else.
+
+### SR-22: an access token kept working for up to 15 minutes after its session ended
+
+- **Severity:** Medium. **Area:** `middleware/auth.js`.
+- **Evidence:** step 2 ended sessions on logout, a replayed refresh token and a demo session in
+  production, and closed their live connections, but HTTP routes still trusted any unexpired token.
+- **Remediation:** `authenticate` (and `optionalAuthenticate`) check, on every request, that the
+  token's session is still open (`isSessionOpen`: an unexpired refresh token of that family, for that
+  user, with no `endedAt`); otherwise 401 "This session has ended" (or anonymous on public routes).
+  Tokens without a session id are refused. Live connections use the same check. A rotation is not an
+  ending. Role changes still reach HTTP at the next refresh (Phase 8 decision 2, unchanged); admin
+  routes still re-read the role every request.
+- **Cost:** one indexed read per authenticated request: 1.3 ms for an open session, 1.1 ms for an
+  ended one (index `{ familyId, endedAt }`; without `endedAt` an ended session fetched all 670 tokens
+  of a week-old family, 3.1 ms).
+- **Regression tests:** `security.test.js`, "every authenticated request checks that its session is
+  still open" (5 tests); `queryPlans.test.js` (the session check reads `{ familyId, endedAt }`).
+
+### SR-23: the refresh budget was shared by everyone behind one IP
+
+- **Severity:** Low. **Area:** `auth.routes.js`.
+- **Evidence:** 60 refreshes per minute per IP counted every refresh, so an office or campus NAT
+  shared one budget.
+- **Remediation:** per IP, only FAILED refreshes count (no, unknown, expired or replayed token:
+  checked before any work, counted after the failure); real sessions are limited per session (10 a
+  minute) and per account (30 a minute, all devices), checked before the token rotates, so a refused
+  refresh leaves the session exactly as it was.
+- **Regression tests:** `security.test.js`, "refresh budgets" (4 tests).
+
+### SR-24: the live-connection cap was shared by everyone behind one IP
+
+- **Severity:** Low. **Area:** `realtime.js`.
+- **Remediation:** anonymous connections count against the IP (50, as agreed); signed-in ones
+  (valid token signature) against their account (20); everything from one IP against a ceiling
+  (1,000), so accounts cannot be used to get around the cap without limit.
+- **Regression tests:** `liveSessions.test.js`, "shared IP addresses" (5 tests); `liveScale.test.js`.
+
+### SR-25: HSTS on plain-HTTP answers; X-Frame-Options disagreed with the CSP
+
+- **Severity:** Low. **Area:** `app.js`.
+- **Remediation:** `Strict-Transport-Security: max-age=31536000; includeSubDomains` only in
+  production and only on HTTPS answers (`req.secure`, which trusts `X-Forwarded-Proto` only behind
+  `TRUST_PROXY`); `X-Frame-Options: DENY`, matching `frame-ancestors 'none'`.
+- **Regression tests:** `security.test.js`, "security headers" (the exact header set) and "HSTS
+  only on HTTPS answers in production".
+
+### SR-26 (was SR-17): inline styles were allowed on every page
+
+- **Remediation:** `style-src 'self'` everywhere; `'unsafe-inline'` for styles only in documents
+  loaded at `/orders/:id`, the one page that opens Razorpay Checkout. Because a page's policy is fixed
+  when the document loads, the order page is always a full page load (the hold redirect and the
+  "go to your hold" link), and reloads itself if it is ever reached by a client-side route change.
+  Scripts never get `'unsafe-inline'` or `'unsafe-eval'`, on any page.
+- **Regression tests:** `productionBuild.test.js` (both policies, the path rule, the preview server's
+  header per path); `checkoutDocument.test.js`; the four browser runs under the policy.
+
+### SR-27: a development-mode build would have kept the demo hint
+
+- **Evidence:** the hint is development-only (`MODE === "development"`), so `vite build --mode
+development` would ship it.
+- **Remediation:** `vite build` refuses any mode but production.
+- **Regression test:** `productionBuild.test.js`, "a development-mode build ... is refused".
+
+### PF-8: one partial index unused by its query; two `_id` suffixes not needed
+
+- **Evidence:** the new test "every partial index is used by the queries it is for" found the hold
+  replay (`{ userId, idempotencyKey }`) not using its unique partial index (it read the user's whole
+  order history through another index). The test "`_id` ends an index only where a list sorts by it"
+  found two step-3 suffixes with no such list: applications by user (the latest application is read
+  sorted by date only) and scans by event (no list).
+- **Remediation:** the replay states the index's condition (`onStringIndex`); the two indexes are back
+  to `{ userId, createdAt }` and `{ eventId, scannedAt }`, their step-3 versions dropped at start-up.
+- **Regression tests:** `queryPlans.test.js`, "index design".
+
+### MS-6: a failed job's stored error could contain the recipient's email address
+
+- **Remediation:** email addresses in a job's `lastError` are replaced by `<email>` before it is
+  stored (a failed job is kept until someone resolves it).
+- **Regression test:** `retention.test.js`.
+
+### MS-5: retention, as decided
+
+- **Finished outbox jobs:** a TTL index (`ttl_done_jobs`: `doneAt` + 90 days, partial on
+  `status: "DONE"`) lets MongoDB delete them. `FAILED` and `PENDING` jobs never match, so a failed job
+  stays until someone resolves it (an admin retry makes it `PENDING`, then `DONE`, then it ages out).
+- **Webhook summaries:** deleted 90 days after processing by an hourly purge
+  (`lib/retention.js`, `RETENTION_INTERVAL_MS`), stopped in order at shutdown.
+- **Deduplication kept forever:** every processed event id is also written to `processedwebhooks`
+  (`{ _id: event id, createdAt }`, nothing else) in the same transaction as the summary and the
+  payment's effects. A redelivery is a duplicate if either exists; the unique `_id` inside the
+  transaction is the guarantee, the lookups are a cheap early exit. The purge records each summary's
+  event id first and deletes the summary only after, so summaries written before this step are
+  covered without a migration, and a failure in between leaves the summary for the next run.
+- **Refunds after a job is purged:** the outbox dedupe key was a second guard against a second
+  refund job; after 90 days the primary guards remain: an order moves to `REFUNDED` once, and the
+  worker checks Razorpay's refunds for the payment before creating one (Phase 8 decision 10).
+- **Financial records** (orders with their payment and refund records, and the audit log) are not
+  touched by any purge; their retention is the separately defined financial-records policy, which
+  is yours to set (it depends on accounting and legal requirements).
+- **Personal and payment data kept:** summaries and compact records hold no personal data (no
+  name, email, phone or card); job payloads hold only ids, amounts and reasons; stored errors are
+  redacted (MS-6).
+- **Regression tests:** `retention.test.js` (9 tests, including a real deletion by MongoDB's TTL
+  monitor).
+
+## Reference: the final configuration (Phase 9, 2026-11-22)
+
+### Security headers
+
+**API** (`apps/api/src/app.js`, every answer; tested exactly by `security.test.js`, "security
+headers", which fails if any header is added, removed or changed):
+
+| Header                              | Value                                       | Purpose                                                                  |
+| ----------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------ |
+| `Content-Security-Policy`           | `default-src 'none';frame-ancestors 'none'` | An API answer opened in a browser can load, run or be framed by nothing  |
+| `Cross-Origin-Opener-Policy`        | `same-origin`                               | No other site's window keeps a handle on ours                            |
+| `Cross-Origin-Resource-Policy`      | `same-origin`                               | Other sites cannot embed our responses (QR codes included)               |
+| `Origin-Agent-Cluster`              | `?1`                                        | Our pages get their own browser process group                            |
+| `Referrer-Policy`                   | `no-referrer`                               | API URLs (order and ticket ids) never leak in a Referer header           |
+| `X-Content-Type-Options`            | `nosniff`                                   | JSON and SVG are never re-interpreted as HTML or script                  |
+| `X-DNS-Prefetch-Control`            | `off`                                       | No speculative DNS lookups                                               |
+| `X-Download-Options`                | `noopen`                                    | Old IE: downloads are never opened in our context                        |
+| `X-Frame-Options`                   | `DENY`                                      | No framing, for browsers that ignore `frame-ancestors`                   |
+| `X-Permitted-Cross-Domain-Policies` | `none`                                      | No Flash/PDF cross-domain policy files                                   |
+| `X-XSS-Protection`                  | `0`                                         | Turns off the old, exploitable XSS auditor                               |
+| `Cache-Control`                     | `no-store` (QR code: `private, no-store`)   | Per-user answers are never stored by a browser or proxy                  |
+| `Strict-Transport-Security`         | `max-age=31536000; includeSubDomains`       | Production HTTPS answers only (`security.test.js`, "HSTS only on HTTPS") |
+
+No `X-Powered-By` (tested).
+
+**Web app** (`apps/web/securityHeaders.js`, served by `vite preview` and, in Phase 10, by Caddy with
+the same path rule; tested by `productionBuild.test.js` against the preview server):
+
+| Header                      | Value                                                | Purpose                                    |
+| --------------------------- | ---------------------------------------------------- | ------------------------------------------ |
+| `Content-Security-Policy`   | the policy below (order pages: the checkout variant) | What the page may load and run             |
+| `X-Content-Type-Options`    | `nosniff`                                            | No content sniffing                        |
+| `Referrer-Policy`           | `strict-origin-when-cross-origin`                    | Other sites see our origin, never the path |
+| `Permissions-Policy`        | `camera=(self), microphone=(), geolocation=()`       | Camera for the gate scanner only           |
+| `Strict-Transport-Security` | from the TLS terminator in production (Phase 10)     | Not sent by the preview (tested)           |
+
+### Content-Security-Policy (web)
+
+Every page:
+
+```text
+default-src 'self'; script-src 'self' https://checkout.razorpay.com; style-src 'self';
+img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src https://api.razorpay.com;
+object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+```
+
+Documents loaded at `/orders/:id` (the only page that opens Razorpay Checkout): the same, except
+`style-src 'self' 'unsafe-inline'` (SR-26).
+
+External origins allowed: `https://checkout.razorpay.com` (scripts) and `https://api.razorpay.com`
+(the Checkout iframe). Blocked on purpose and reported by the browser runs:
+`https://lumberjack.razorpay.com` (telemetry) and `https://cdn.razorpay.com/.../razorpay-risk-detection/`
+(SR-21, your decision). Verified: purchase, realtime, gate and admin runs against the production
+build with the policy enforced on every page.
+
+### Rate limits and keying
+
+All in-process sliding-window limiters (one per API instance until Phase 10's Redis). The client IP
+is Express's `req.ip`: `X-Forwarded-For` counts only behind a trusted proxy (`TRUST_PROXY`), so it
+cannot be forged to dodge a per-IP limit.
+
+| What                         | Limit (default, per minute unless noted) | Key                                        | Setting                                 |
+| ---------------------------- | ---------------------------------------- | ------------------------------------------ | --------------------------------------- |
+| Login + sign-up              | 20                                       | IP                                         | `RATE_LIMIT_AUTH_PER_IP`                |
+| Login                        | 10                                       | account (22-character hash of the email)   | `RATE_LIMIT_LOGIN_PER_EMAIL`            |
+| Failed session refreshes     | 60                                       | IP (failures only; successes do not count) | `RATE_LIMIT_REFRESH_PER_IP`             |
+| Session refreshes            | 10                                       | session (refresh-token family)             | `RATE_LIMIT_REFRESH_PER_SESSION`        |
+| Session refreshes            | 30                                       | account                                    | `RATE_LIMIT_REFRESH_PER_ACCOUNT`        |
+| Seat holds                   | 20 / 300                                 | user / IP                                  | `RATE_LIMIT_HOLDS_PER_USER` / `_PER_IP` |
+| Checkout and payment confirm | 10                                       | user                                       | `RATE_LIMIT_CHECKOUT_PER_USER`          |
+| Gate scans                   | 120                                      | staff member                               | `RATE_LIMIT_SCANS_PER_STAFF`            |
+| Razorpay webhooks            | 600                                      | source IP, before the body and signature   | `RATE_LIMIT_WEBHOOK_PER_IP`             |
+| Live-update room joins       | 30                                       | socket                                     | `RATE_LIMIT_SOCKET_JOINS`               |
+| Live connections, anonymous  | 50 open at once                          | IP                                         | `SOCKET_MAX_CONNECTIONS_PER_IP`         |
+| Live connections, signed in  | 20 open at once                          | account                                    | `SOCKET_MAX_CONNECTIONS_PER_ACCOUNT`    |
+| Live connections, all        | 1,000 open at once                       | IP                                         | `SOCKET_MAX_CONNECTIONS_PER_IP_TOTAL`   |
+
+Shared IPs: refreshes and live connections of signed-in people are keyed by session and account,
+not IP. Still keyed by IP alone: login and sign-up (20 a minute, agreed in Phase 3) and holds (300 a
+minute); a class or office signing in at the same minute behind one NAT could hit the first.
+
+### Session revocation
+
+- A session is a refresh-token family; the access token carries its id (`sid`).
+- **Ended** (logout, a replayed refresh token, a demo account in production): `endedAt` is set on
+  every token of the family; **rotated** (a normal refresh): only `revokedAt` on the old token.
+- **Every authenticated HTTP request** checks the session is open (`isSessionOpen`, one indexed
+  read); an ended session gets 401 at once, not when its token expires. Public routes treat it as
+  anonymous.
+- **Live connections:** the handshake makes the same check and reads the current role; ending a
+  session, an admin role change and an approved organizer application close all the user's
+  connections on every device, after the change commits; clients reconnect and the new handshake
+  decides. A revocation landing during a handshake is caught (generation check).
+- Admin routes also re-read the role on every request; other routes take a role change at the next
+  refresh (Phase 8).
+
+### Indexes (final) and query-plan results
+
+| Collection              | Indexes (beyond `_id`)                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users`                 | unique `email`; `{ role, createdAt, _id }`; `{ createdAt, _id }`                                                                                                                                                                                                                                                                                                                              |
+| `refreshtokens`         | unique `tokenHash`; `{ familyId, endedAt }`; TTL `expiresAt`                                                                                                                                                                                                                                                                                                                                  |
+| `events`                | `{ status, startsAt, _id }`; `{ organizerId, createdAt, _id }`                                                                                                                                                                                                                                                                                                                                |
+| `sections`              | `{ eventId }`                                                                                                                                                                                                                                                                                                                                                                                 |
+| `seats`                 | unique `{ eventId, rowLabel, seatNumber }`; `{ eventId, y, x }`                                                                                                                                                                                                                                                                                                                               |
+| `seatholds`             | unique `{ eventId, seatId }`; `{ orderId }`; TTL `expiresAt`                                                                                                                                                                                                                                                                                                                                  |
+| `tickets`               | unique partial `{ eventId, seatId }` (live); `{ userId, createdAt }`; `{ orderId }`                                                                                                                                                                                                                                                                                                           |
+| `orders`                | unique partial `providerOrderId`; partial `refund.providerPaymentId`; unique partial `{ userId, idempotencyKey }`; unique partial `{ userId, eventId }` (active hold); `{ eventId, status }`; `{ userId, createdAt, _id }`; `{ createdAt, _id }`; partial `{ refund.status, createdAt, _id }`; partial `payment.providerPaymentId`; `{ status, createdAt, _id }`; `{ status, holdExpiresAt }` |
+| `purchasecounts`        | unique `{ eventId, userId }`                                                                                                                                                                                                                                                                                                                                                                  |
+| `eventstaffs`           | unique `{ eventId, staffId }`; `{ staffId, createdAt }`                                                                                                                                                                                                                                                                                                                                       |
+| `outboxjobs`            | `{ status, nextAttemptAt }`; partial `payload.orderId`; unique partial `dedupeKey`; TTL partial `doneAt` (DONE, 90 days)                                                                                                                                                                                                                                                                      |
+| `webhookevents`         | unique `providerEventId`; `providerPaymentId`; `providerOrderId`; `processedAt`                                                                                                                                                                                                                                                                                                               |
+| `processedwebhooks`     | `_id` (the event id) only                                                                                                                                                                                                                                                                                                                                                                     |
+| `scanlogs`              | `{ ticketId }`; `{ staffId, scannedAt, _id }`; `{ eventId, scannedAt }`                                                                                                                                                                                                                                                                                                                       |
+| `auditlogs`             | `{ at, _id }`; `{ targetType, targetId, at, _id }`; `{ actorId, at, _id }`; `{ action, at, _id }`                                                                                                                                                                                                                                                                                             |
+| `organizerapplications` | unique partial `{ userId }` (pending); `{ userId, createdAt }`; `{ status, createdAt, _id }`; `{ createdAt, _id }`                                                                                                                                                                                                                                                                            |
+
+**Final query audit** (`pnpm --filter @ticketing/api query-audit`, 2026-11-22): 17,352 queries in 143
+distinct shapes across the whole test suite. Collection scans: only the accepted free-text search
+(PF-6, 2 shapes) and the development seed script (2 shapes; the server never runs it). In-memory
+sorts: only the bounded sets (PF-7, 5 shapes).
+
+Every `_id` suffix is used by a list that sorts by `{ field, _id }`, and every partial index (except
+the two pure uniqueness constraints and the TTL index) is read by the queries it is for: both are
+checked by `queryPlans.test.js`. Measured gains and costs: PF-1 to PF-4 and the step 5 section of
+`docs/decisions.md` (orders: 15.7 MB of index per 50,000 orders against 10.5 MB before step 3;
+inserts 2% slower).

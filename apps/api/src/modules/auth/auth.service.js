@@ -7,7 +7,7 @@ import { User } from "./user.model.js";
 import { RefreshToken } from "./refreshToken.model.js";
 import { isDemoEmail } from "../../lib/demoGuard.js";
 import { emitConnectionsRevoked } from "../../lib/seatEvents.js";
-import { ACCESS_TOKEN_ALGORITHM } from "../../middleware/auth.js";
+import { ACCESS_TOKEN_ALGORITHM, isSessionOpen } from "../../middleware/auth.js";
 
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const invalid = () => new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password");
@@ -38,12 +38,7 @@ export async function liveSessionUser(claims) {
   if (!claims?.sid || !mongoose.isValidObjectId(claims.id)) return null;
   const [user, open] = await Promise.all([
     User.findById(claims.id, { role: 1 }).lean(),
-    RefreshToken.exists({
-      familyId: claims.sid,
-      userId: claims.id,
-      endedAt: null,
-      expiresAt: { $gt: new Date() },
-    }),
+    isSessionOpen(claims), // the same check every authenticated HTTP request makes
   ]);
   return user && open ? { id: String(user._id), role: user.role } : null;
 }
@@ -111,9 +106,20 @@ export function createAuthService(env) {
     },
 
     /** Rotation: each refresh token works exactly once. */
-    async refresh(rawToken) {
+    /**
+     * @param {string | undefined} rawToken
+     * @param {{ beforeRotate?: (s: { sessionId: string, userId: string }) => void }} [opts]
+     *   Called for a token we know, before anything changes; it may throw (rate limits per session
+     *   and per account), and then the token is still unused.
+     */
+    async refresh(rawToken, { beforeRotate } = {}) {
       if (!rawToken) throw new AppError(401, "UNAUTHENTICATED", "No refresh token");
       const hash = sha256(rawToken);
+      const known = await RefreshToken.findOne(
+        { tokenHash: hash },
+        { familyId: 1, userId: 1 },
+      ).lean();
+      if (known) beforeRotate?.({ sessionId: known.familyId, userId: String(known.userId) });
       // Atomic claim: only one concurrent caller can flip revokedAt from null.
       const claimed = await RefreshToken.findOneAndUpdate(
         { tokenHash: hash, revokedAt: null, expiresAt: { $gt: new Date() } },
@@ -121,7 +127,6 @@ export function createAuthService(env) {
       );
       if (!claimed) {
         // Either unknown/expired, or an already-rotated token was replayed (likely stolen).
-        const known = await RefreshToken.findOne({ tokenHash: hash });
         if (known) await endSession(known.familyId, known.userId, "session-ended");
         throw new AppError(401, "UNAUTHENTICATED", "Invalid refresh token");
       }

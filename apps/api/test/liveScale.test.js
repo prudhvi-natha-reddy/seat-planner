@@ -21,7 +21,10 @@ import { attachRealtime } from "../src/modules/realtime/realtime.js";
 
 const CONNECTIONS = 1000;
 const SIGNED_IN_USERS = 10; // 10 users x 10 tabs/devices each, among the 1,000
-const env = makeEnv({ SOCKET_MAX_CONNECTIONS_PER_IP: "5000" });
+const env = makeEnv({
+  SOCKET_MAX_CONNECTIONS_PER_IP: "5000",
+  SOCKET_MAX_CONNECTIONS_PER_IP_TOTAL: "5000",
+});
 
 v8.setFlagsFromString("--expose-gc");
 const gc = vm.runInNewContext("gc");
@@ -108,9 +111,10 @@ describe("1,000 simultaneous connections", () => {
     expect(joins.every((j) => j.ok)).toBe(true);
     const peak = realtime.stateSizes();
     expect(peak).toMatchObject({ engineClients: CONNECTIONS, sockets: CONNECTIONS, ipEntries: 1 });
-    expect(realtime.connectionsPerIp().get([...realtime.connectionsPerIp().keys()][0])).toBe(
-      CONNECTIONS,
-    );
+    // Anonymous connections count on the IP; signed-in ones on their account; all on the IP total.
+    expect([...realtime.connectionsPerIp().values()]).toEqual([CONNECTIONS - signedIn]);
+    expect([...realtime.connectionsPerAccount().values()]).toEqual(Array(SIGNED_IN_USERS).fill(10));
+    expect([...realtime.connectionsTotalPerIp().values()]).toEqual([CONNECTIONS]);
     const heapPeak = heapUsed();
 
     // One hold: every one of the 1,000 viewers hears about it.
@@ -155,6 +159,8 @@ describe("1,000 simultaneous connections", () => {
       sockets: 0,
       rooms: 0,
       ipEntries: 0,
+      accountEntries: 0,
+      totalIpEntries: 0,
       handshakesInFlight: 0,
       joinBudgets: 0,
       pendingBatches: 0,

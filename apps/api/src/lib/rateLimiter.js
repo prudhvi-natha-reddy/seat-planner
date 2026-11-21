@@ -74,6 +74,22 @@ export function createRateLimiter({ windowMs, max, maxKeys = 100_000, now = Date
       b.curr += 1;
       return { allowed: true, retryAfterMs: 0 };
     },
+    /**
+     * Would one more hit be allowed? Counts nothing. For budgets that only count failures: check
+     * before the work, hit() only when it failed.
+     */
+    peek(key) {
+      const t = now();
+      const b = buckets.get(key);
+      if (!b) return { allowed: true, retryAfterMs: 0 };
+      const windowStart = Math.floor(t / windowMs) * windowMs;
+      const view = { ...b };
+      roll(view, windowStart);
+      const estimate = view.prev * (1 - (t - windowStart) / windowMs) + view.curr;
+      if (estimate + 1 > max)
+        return { allowed: false, retryAfterMs: Math.ceil(retryAfter(view, t)) };
+      return { allowed: true, retryAfterMs: 0 };
+    },
     /** Drops a key that can never be seen again (a disconnected socket's id). */
     forget(key) {
       buckets.delete(key);

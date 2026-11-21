@@ -14,7 +14,7 @@ import mongoose from "mongoose";
 const refreshTokenSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-    familyId: { type: String, required: true, index: true },
+    familyId: { type: String, required: true },
     tokenHash: { type: String, required: true, unique: true },
     expiresAt: { type: Date, required: true },
     revokedAt: { type: Date, default: null },
@@ -22,6 +22,11 @@ const refreshTokenSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
+// Every authenticated request asks "is this session still open?" ({ familyId, endedAt: null }).
+// With endedAt in the index, an ENDED session answers from the index at once; with familyId alone
+// MongoDB would fetch every token of the family (one per refresh, up to ~670 a week) to say no.
+// Its familyId prefix serves logout and replay detection (updateMany by family).
+refreshTokenSchema.index({ familyId: 1, endedAt: 1 });
 // MongoDB deletes expired docs automatically.
 refreshTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 

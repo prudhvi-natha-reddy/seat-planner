@@ -9,6 +9,12 @@ export const MAX_ATTEMPTS = 15;
 /** 5 s, 10 s, 20 s ... capped at 1 hour: about 5 hours of retrying before a job is FAILED. */
 export const backoffMs = (attempts) => Math.min(3_600_000, 5000 * 2 ** (attempts - 1));
 
+/**
+ * Error text is stored on the job (a FAILED one is kept until someone resolves it), and a mail
+ * server's rejection names the recipient. Support needs the reason, not the address.
+ */
+export const redactEmails = (text) => text.replace(/[^\s@<>"'(),;:]+@[^\s@<>"'(),;:]+/g, "<email>");
+
 /** A failure that retrying cannot fix (bad data, unknown job type): fail the job at once. */
 export class PermanentJobError extends Error {}
 
@@ -63,7 +69,7 @@ export async function runOutboxOnce({ handlers, onFailed, batchSize = 20 }) {
       completed += 1;
     } catch (err) {
       const failed = err instanceof PermanentJobError || job.attempts >= MAX_ATTEMPTS;
-      const lastError = String(err?.message ?? err).slice(0, 500);
+      const lastError = redactEmails(String(err?.message ?? err)).slice(0, 500);
       await OutboxJob.updateOne(mine, {
         $set: failed
           ? { status: "FAILED", lastError }

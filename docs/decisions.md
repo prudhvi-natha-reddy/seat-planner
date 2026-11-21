@@ -806,3 +806,83 @@ Findings MS-1 to MS-5 are in `docs/security-review.md`.
   second shutdown", so the test now calls `stop()` again during the drain and requires the same
   promise.
 - **Open:** MS-5 (retention of finished outbox jobs and webhook records) waits for your decision.
+
+### Phase 9: nine decisions and retention, agreed 2026-11-22 with clarifications
+
+Step 4 was approved on 2026-11-22. The nine decisions proposed in steps 2 and 3 were approved the same
+day, subject to these clarifications, and how each was met:
+
+1. **CSP:** inline styles only where Razorpay needs them; never `'unsafe-inline'` for scripts. Built:
+   `style-src 'self'` everywhere, `'unsafe-inline'` styles only in documents loaded at `/orders/:id`
+   (the only page that opens Checkout); scripts strict on every page (SR-26).
+2. **Razorpay tracking stays blocked; requests needed for checkout and payment are kept.** Built:
+   telemetry blocked; checkout and payment verified end to end under the policy. Found on
+   2026-11-22: a risk-detection script now requested on some loads, blocked, not needed in test mode;
+   left for your decision (SR-21).
+3. **Rate limits as proposed, plus per-session or per-account protection for refresh; account for
+   shared IPs.** Built: refresh failures 60/min per IP (successes do not count), 10/min per session,
+   30/min per account; live connections 50 anonymous per IP, 20 per account, 1,000 per IP in all;
+   webhooks 600/min per IP (SR-23, SR-24).
+4. **Every authenticated request verifies the session is still active; revoked sessions lose their
+   live connections.** Built: `isSessionOpen` on every authenticated request and every handshake;
+   every ending of a session closes the user's connections (SR-22).
+5. **Security headers documented (exact headers, purpose, tests); HSTS only in HTTPS production.**
+   Built: the reference table in `docs/security-review.md`, enforced exactly by a test; HSTS only on
+   HTTPS answers in production (SR-25).
+6. **Demo hint development-only, never in production builds.** Built: `MODE === "development"`, the
+   bundle check on every test run, and `vite build` refuses any other mode (SR-27).
+7. **`_id` appended only where needed for deterministic pagination or sorting.** Built: two step-3
+   suffixes removed; a test requires a `{ field, _id }`-sorted query through every remaining one
+   (PF-8).
+8. **New indexes: verify real query-plan gains and weigh write and storage cost.** Built: measured
+   (below and PF-1 to PF-4); all kept.
+9. **Partial indexes: query predicates must match the index conditions.** Built: a test requires every
+   partial index to be read by the queries it is for; it found the hold replay, now fixed (PF-8).
+
+**MS-5, record retention (decided):** completed background jobs deleted after 90 days; failed jobs
+kept until resolved; webhook summaries deleted after 90 days; compact webhook event-id records kept
+permanently so an old retry is never processed as new; financial payment and refund records under a
+separately defined policy; no unnecessary personal or payment data kept. Built as described under
+step 5.
+
+Also preserved, as asked: Razorpay payment verification, webhook signature validation, idempotency,
+and all Phase 7 and Phase 8 behaviour (their tests unchanged and passing).
+
+### Step 5: the clarifications, retention, docs and the review log
+
+- **Sessions (clarification 4):** the session check moved into `middleware/auth.js`
+  (`isSessionOpen`) and runs on every authenticated and optionally-authenticated request; the
+  live-update handshake uses the same function. The refresh-token index became
+  `{ familyId, endedAt }` (the old `{ familyId }` is dropped at start-up): measured with a week of
+  rotations (670 tokens in a family), an open session 1.3 ms and an ended one 1.1 ms (3.1 ms and 670
+  documents fetched without `endedAt`).
+- **Refresh limits (clarification 3):** the refresh service looks the token up before rotating it and
+  calls `beforeRotate({ sessionId, userId })`, where the route applies the per-session and per-account
+  limits; a refusal (429, `Retry-After`) leaves the token unused. The per-IP budget counts failures
+  only: `peek()` before the work, `hit()` after a 401.
+- **Live connections and shared IPs:** classification at the handshake from the token signature
+  (synchronous, no database), so the count happens in the same tick as the check (no overshoot).
+- **CSP narrowing (clarification 1):** a page's policy is fixed when the document loads, so the order
+  page is always its own document: the hold redirect and the "go to your hold" link are full page
+  loads, and the order page reloads itself if reached by a client-side route change
+  (`lib/checkoutDocument.js`, using the navigation timing entry for the document's own URL). The
+  preview server picks the policy by path (a Vite plugin); Phase 10's Caddy must use the same rule.
+- **Index review (clarifications 7 to 9):** the query-plan test now reads the index name from each
+  plan and checks the two rules; write and storage cost measured with `query-bench`: for 50,000
+  orders the index set takes 15.7 MB against 10.5 MB before step 3 (about 105 bytes per order),
+  inserts 1,645 ms against 1,608 ms (2%), status updates within noise; each support index costs
+  0.7 to 1.4 MB per 50,000 documents and turns a 157-173 ms collection scan into a 1 ms lookup.
+- **Retention (MS-5):** `ttl_done_jobs` (TTL, partial on `DONE`) for outbox jobs; `processedwebhooks`
+  for permanent event ids (written in the settlement transaction); an hourly purge of webhook
+  summaries older than 90 days that records ids before deleting (`lib/retention.js`); stored job
+  errors redacted. Orders and the audit log are untouched.
+- **Timings vary with the machine's load:** the 1,000-connection test connected in 1.5 s on
+  2026-11-21 and 3.5-3.8 s on 2026-11-22, the committed step 4 code included (measured both ways), so
+  the change is the machine's, not the code's. The test asserts structure, not speed.
+- **Tests added in step 5:** `security.test.js` +11 (sessions, refresh budgets, exact headers,
+  HSTS), `liveSessions.test.js` +5 (shared IPs), `retention.test.js` (9), `queryPlans.test.js` +4
+  (index design), web `checkoutDocument.test.js` (3) and `productionBuild.test.js` +2. Two existing
+  tests were adjusted to the agreed rules, with their assertions kept or made exact: `roles.test.js`
+  (a database-free unit test of the role rule) now injects an "open" session check; the header test's
+  HSTS assertion is now "absent outside production HTTPS", with a new test for where it is present.
+- **Mutation check:** 27 safeguards from this step removed in turn, all caught.

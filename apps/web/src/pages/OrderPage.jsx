@@ -11,6 +11,7 @@ import { Skeleton, ErrorBox, Notice, Stamp } from "../components/ui.jsx";
 import { IconArrowLeft, IconArrowRight } from "../components/icons.jsx";
 import { formatCents } from "../lib/money.js";
 import { dateParts } from "../lib/dates.js";
+import { documentPath, needsCheckoutDocument } from "../lib/checkoutDocument.js";
 
 /** The ticket's tear line: horizontal on phones, vertical beside the stub on wider screens. */
 function TicketDivider() {
@@ -126,7 +127,21 @@ function ClosedPanel({ order }) {
   );
 }
 
+/**
+ * Razorpay Checkout runs on this page, and only a document LOADED here has the policy that allows
+ * its inline styles (securityHeaders.js). Links and redirects here are full page loads; if the page
+ * is still reached by a client-side route change, it reloads itself first.
+ */
 export function OrderPage() {
+  const reload = needsCheckoutDocument(documentPath(), window.location.pathname);
+  useEffect(() => {
+    if (reload) window.location.replace(window.location.href);
+  }, [reload]);
+  if (reload) return <Skeleton className="h-64" />;
+  return <OrderPageContent />;
+}
+
+function OrderPageContent() {
   const { id } = useParams();
   const qc = useQueryClient();
   const { data, isPending, error } = useOrder(id);

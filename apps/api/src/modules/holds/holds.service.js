@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { HOLD_TTL_SECONDS, ACTIVE_HOLD_STATUSES } from "@ticketing/shared";
 import { AppError } from "../../lib/errors.js";
-import { withTransaction, isDuplicateKeyError } from "../../lib/db.js";
+import { withTransaction, isDuplicateKeyError, onStringIndex } from "../../lib/db.js";
 import { emitSeatChanges, emitHoldExpired } from "../../lib/seatEvents.js";
 import { logger } from "../../lib/logger.js";
 import { Order } from "../orders/order.model.js";
@@ -89,8 +89,9 @@ function assertOnSale(event, now) {
   }
 }
 
+// Through the unique { userId, idempotencyKey } index, whose filter is { $type: "string" }.
 const findByIdempotencyKey = (userId, idempotencyKey) =>
-  Order.findOne({ userId, idempotencyKey }).lean();
+  Order.findOne({ userId, idempotencyKey: onStringIndex(idempotencyKey) }).lean();
 
 /** Same key must mean same request; reusing a key for different seats is a client bug, not a retry. */
 function replay(order, event, seatIds) {

@@ -82,3 +82,17 @@ pnpm e2e:purchase   # with the app running: a full purchase through Razorpay's r
 pnpm e2e:gate       # with the app running: buy a ticket, then scan it on a phone-sized scanner page
 pnpm e2e:admin      # with the app running: applications, roles and a support refund, end to end
 ```
+
+Security and performance checks (Phase 9):
+
+```bash
+pnpm preview:web    # builds the web app and serves it on :4173 with the production security headers
+BASE_URL=http://localhost:4173 E2E_REQUIRE_CSP=1 pnpm e2e:purchase   # (and e2e:gate, e2e:admin,
+                    # e2e:realtime) the browser runs under the enforced Content-Security-Policy
+pnpm --filter @ticketing/api query-audit   # plans every query the test suite runs; lists any
+                    # collection scan or in-memory sort
+pnpm --filter @ticketing/api query-bench   # before/after numbers for the query and index work
+```
+
+The production bundle check (no demo accounts, no server secrets, no source maps) runs in
+`pnpm test`. Findings and the final configuration: `docs/security-review.md`.

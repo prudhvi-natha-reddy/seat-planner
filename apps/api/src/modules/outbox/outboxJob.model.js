@@ -29,6 +29,17 @@ const outboxJobSchema = new mongoose.Schema(
   { timestamps: true },
 );
 outboxJobSchema.index({ status: 1, nextAttemptAt: 1 });
+// Retention (agreed 2026-11-22): a DONE job is deleted by MongoDB 90 days after it finished. FAILED
+// and PENDING jobs never match the filter, so a failed job stays until someone resolves it.
+export const DONE_JOB_RETENTION_DAYS = 90;
+outboxJobSchema.index(
+  { doneAt: 1 },
+  {
+    name: "ttl_done_jobs",
+    expireAfterSeconds: DONE_JOB_RETENTION_DAYS * 86_400,
+    partialFilterExpression: { status: "DONE" },
+  },
+);
 // Support's order page lists the order's jobs (refunds, emails). $exists, not $type: an equality on
 // the id falls inside an $exists filter, so MongoDB can use it (see lib/db.js, onStringIndex).
 outboxJobSchema.index(

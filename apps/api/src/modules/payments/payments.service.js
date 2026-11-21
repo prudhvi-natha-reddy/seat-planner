@@ -12,6 +12,7 @@ import { Ticket } from "../tickets/ticket.model.js";
 import { enqueue } from "../outbox/outbox.js";
 import { reserveTickets, limitOf } from "../purchases/purchases.js";
 import { WebhookEvent } from "./webhookEvent.model.js";
+import { ProcessedWebhook } from "./processedWebhook.model.js";
 import { CURRENCY, RazorpayError } from "./razorpay.js";
 
 /** Razorpay's smallest accepted order is ₹1. */
@@ -210,6 +211,9 @@ export function createPaymentsService({ razorpay, env }) {
 
   async function recordWebhook(session, webhook, summary, outcome, now) {
     try {
+      // The permanent idempotency record first (kept after the summary is deleted at 90 days),
+      // then the summary. Both in the caller's transaction: a duplicate of either aborts it.
+      await ProcessedWebhook.create([{ _id: webhook.id, createdAt: now }], { session });
       await WebhookEvent.create(
         [
           {
@@ -537,8 +541,13 @@ export function createPaymentsService({ razorpay, env }) {
     } catch {
       throw new AppError(400, "INVALID_WEBHOOK", "Body is not JSON");
     }
-    // Cheap exit for redeliveries; the unique index inside the transaction is the real guarantee.
-    if (await WebhookEvent.exists({ providerEventId: eventId })) {
+    // Cheap exit for redeliveries; the unique keys inside the transaction are the real guarantee.
+    // The permanent record answers for any age; the summary also answers for rows written before
+    // permanent records existed (the purge records their ids before it deletes them).
+    if (
+      (await ProcessedWebhook.exists({ _id: eventId })) ||
+      (await WebhookEvent.exists({ providerEventId: eventId }))
+    ) {
       return { outcome: "DUPLICATE", order: null };
     }
 

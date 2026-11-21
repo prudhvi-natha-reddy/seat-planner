@@ -19,27 +19,37 @@ const INDEX_STAGES = new Set([
   "DISTINCT_SCAN",
 ]);
 
-/** Every `stage` in the winning plan(s) of an explain result, at any depth. */
+/** Every `stage` (and every index read) in the winning plan(s) of an explain result, at any depth. */
 export function planStages(explain) {
+  return walkPlan(explain).stages;
+}
+
+function walkPlan(explain) {
   const stages = [];
+  const indexNames = [];
   const walk = (node) => {
     if (Array.isArray(node)) return node.forEach(walk);
     if (!node || typeof node !== "object") return;
     for (const [key, value] of Object.entries(node)) {
       if (key === "rejectedPlans") continue; // only the plan MongoDB chose matters
       if (key === "stage" && typeof value === "string") stages.push(value);
+      else if (key === "indexName" && typeof value === "string") indexNames.push(value);
       else walk(value);
     }
   };
   walk(explain);
-  return stages;
+  return { stages, indexNames };
 }
 
-/** @returns {{ stages: string[], indexed: boolean, collscan: boolean, blockingSort: boolean }} */
+/**
+ * @returns {{ stages: string[], indexNames: string[], indexed: boolean, collscan: boolean,
+ *            blockingSort: boolean }}
+ */
 export function summarize(explain) {
-  const stages = planStages(explain);
+  const { stages, indexNames } = walkPlan(explain);
   return {
     stages,
+    indexNames: [...new Set(indexNames)],
     indexed: stages.some((s) => INDEX_STAGES.has(s)),
     collscan: stages.includes("COLLSCAN"),
     // A SORT stage sorts in memory (an index that already provides the order needs none).

@@ -43,8 +43,19 @@ const schema = z
     RATE_LIMIT_SOCKET_JOINS: perMinute(30),
     /** Simultaneous live-update connections from one IP (each holds memory and a file descriptor). */
     SOCKET_MAX_CONNECTIONS_PER_IP: z.coerce.number().int().min(1).default(50),
-    /** Session refreshes per IP per minute (each is a database write). Separate from the login budget. */
+    /** Signed-in connections per account (all its tabs and devices), counted apart from the IP cap. */
+    SOCKET_MAX_CONNECTIONS_PER_ACCOUNT: z.coerce.number().int().min(1).default(20),
+    /** Every connection from one IP, signed in or not: the ceiling for a large shared network. */
+    SOCKET_MAX_CONNECTIONS_PER_IP_TOTAL: z.coerce.number().int().min(1).default(1000),
+    /**
+     * FAILED session refreshes per IP per minute (no, unknown or replayed token). Successful ones
+     * do not count, so users behind one shared IP do not share it.
+     */
     RATE_LIMIT_REFRESH_PER_IP: perMinute(60),
+    /** Refreshes per session per minute (a tab refreshes once per ACCESS_TOKEN_TTL_MIN). */
+    RATE_LIMIT_REFRESH_PER_SESSION: perMinute(10),
+    /** Refreshes per account per minute, all of its sessions (devices) together. */
+    RATE_LIMIT_REFRESH_PER_ACCOUNT: perMinute(30),
 
     // ---- Payments: Razorpay is the only provider, so its credentials are required ----
     RAZORPAY_KEY_ID: z
@@ -82,6 +93,8 @@ const schema = z
     MAIL_FROM: z.string().min(3).default("Seat Planner <tickets@seat-planner.local>"),
     /** Links in emails point here. */
     WEB_URL: z.string().url().default("http://localhost:5173"),
+    /** How often old webhook summaries are purged (retention: lib/retention.js). */
+    RETENTION_INTERVAL_MS: z.coerce.number().int().min(1000).default(3_600_000),
     /** How often the outbox worker looks for refunds and emails to send. */
     OUTBOX_INTERVAL_MS: z.coerce.number().int().min(250).default(2000),
   })

@@ -18,6 +18,8 @@ const TEST_ENV = {
   RATE_LIMIT_CHECKOUT_PER_USER: "100000",
   RATE_LIMIT_SCANS_PER_STAFF: "100000",
   RATE_LIMIT_REFRESH_PER_IP: "100000",
+  RATE_LIMIT_REFRESH_PER_SESSION: "100000",
+  RATE_LIMIT_REFRESH_PER_ACCOUNT: "100000",
   RATE_LIMIT_WEBHOOK_PER_IP: "100000",
   // Test-only values; every Razorpay call in tests goes to the in-memory mock (razorpayMock.js).
   RAZORPAY_KEY_ID: RZP.keyId,

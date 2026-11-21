@@ -47,8 +47,39 @@ const MAX_MESSAGE_BYTES = 4096;
 export function attachRealtime(httpServer, { env, bus = seatEvents }) {
   const allowedOrigins = env.CORS_ORIGIN.split(",").map((o) => o.trim());
   const clientIp = createClientIp(env.TRUST_PROXY);
-  /** Open connections per client IP. An entry is removed when its count drops to zero. */
+  /**
+   * Open connections, counted three ways (an entry is removed when its count drops to zero):
+   *  - perIp: ANONYMOUS connections per client IP (SOCKET_MAX_CONNECTIONS_PER_IP);
+   *  - perAccount: signed-in connections per account (SOCKET_MAX_CONNECTIONS_PER_ACCOUNT), so many
+   *    people behind one shared IP (an office, a campus NAT) do not use up each other's places;
+   *  - totalPerIp: everything from one IP (SOCKET_MAX_CONNECTIONS_PER_IP_TOTAL), so accounts cannot
+   *    be used to get around the per-IP cap without limit.
+   * "Signed in" here means a valid access-token signature; whether the session is still open is
+   * checked in the handshake below (it then connects anonymously, but keeps the account's place).
+   */
   const perIp = new Map();
+  const perAccount = new Map();
+  const totalPerIp = new Map();
+  const add = (map, key) => map.set(key, (map.get(key) ?? 0) + 1);
+  const remove = (map, key) => {
+    const left = map.get(key) - 1;
+    if (left > 0) map.set(key, left);
+    else map.delete(key);
+  };
+  /** Who a handshake request counts as: the account behind a valid token, or its IP. */
+  const classify = (req) => {
+    const token = readAccessToken(
+      parseCookies(req.headers.cookie ?? ""),
+      req.headers.authorization,
+    );
+    let account = null;
+    try {
+      account = token ? verifyAccessToken(token, env.JWT_ACCESS_SECRET).id : null;
+    } catch {
+      /* expired or invalid: counts as anonymous */
+    }
+    return { ip: clientIp(req), account };
+  };
 
   const io = new Server(httpServer, {
     serveClient: false,
@@ -65,8 +96,14 @@ export function attachRealtime(httpServer, { env, bus = seatEvents }) {
       if (origin && !allowedOrigins.includes(origin)) return callback("ORIGIN_NOT_ALLOWED", false);
       // Only a new connection's first request counts; later polls and the upgrade carry its `sid`.
       const isNew = !new URL(req.url, "http://x").searchParams.has("sid");
-      if (isNew && (perIp.get(clientIp(req)) ?? 0) >= env.SOCKET_MAX_CONNECTIONS_PER_IP) {
-        return callback("TOO_MANY_CONNECTIONS", false);
+      if (isNew) {
+        const { ip, account } = classify(req);
+        const full =
+          (totalPerIp.get(ip) ?? 0) >= env.SOCKET_MAX_CONNECTIONS_PER_IP_TOTAL ||
+          (account
+            ? (perAccount.get(account) ?? 0) >= env.SOCKET_MAX_CONNECTIONS_PER_ACCOUNT
+            : (perIp.get(ip) ?? 0) >= env.SOCKET_MAX_CONNECTIONS_PER_IP);
+        if (full) return callback("TOO_MANY_CONNECTIONS", false);
       }
       callback(null, true);
     },
@@ -75,12 +112,14 @@ export function attachRealtime(httpServer, { env, bus = seatEvents }) {
   // Counted per transport connection (one per browser tab), released when it closes. The check above
   // and this count run in the same tick for a handshake, so simultaneous handshakes cannot overshoot.
   io.engine.on("connection", (conn) => {
-    const ip = clientIp(conn.request);
-    perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
+    const { ip, account } = classify(conn.request);
+    add(totalPerIp, ip);
+    if (account) add(perAccount, account);
+    else add(perIp, ip);
     conn.once("close", () => {
-      const left = perIp.get(ip) - 1;
-      if (left > 0) perIp.set(ip, left);
-      else perIp.delete(ip);
+      remove(totalPerIp, ip);
+      if (account) remove(perAccount, account);
+      else remove(perIp, ip);
     });
   });
 
@@ -246,8 +285,10 @@ export function attachRealtime(httpServer, { env, bus = seatEvents }) {
     io,
     /** Test hook: send pending batches immediately. */
     flush: () => batcher.flushNow(),
-    /** Test hook: open connections per IP. */
+    /** Test hooks: open connections, anonymous per IP, signed-in per account, all per IP. */
     connectionsPerIp: () => new Map(perIp),
+    connectionsPerAccount: () => new Map(perAccount),
+    connectionsTotalPerIp: () => new Map(totalPerIp),
     /**
      * Test hook: everything this layer keeps per connection, so a test can check it all returns to
      * zero once clients leave.
@@ -257,6 +298,8 @@ export function attachRealtime(httpServer, { env, bus = seatEvents }) {
       sockets: io.of("/").sockets.size,
       rooms: io.of("/").adapter.rooms.size,
       ipEntries: perIp.size,
+      accountEntries: perAccount.size,
+      totalIpEntries: totalPerIp.size,
       handshakesInFlight: inFlight.size,
       joinBudgets: joinLimiter.size(),
       pendingBatches: batcher.size(),
