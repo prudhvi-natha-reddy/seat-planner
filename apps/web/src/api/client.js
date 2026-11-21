@@ -57,9 +57,17 @@ export async function refreshSession() {
   }
 }
 
+/**
+ * A 403 FORBIDDEN can mean the role in the access token is out of date: an admin changed this
+ * account's role (or approved its organizer application) since the token was issued, up to 15
+ * minutes ago. A refresh re-reads the role from the database, so one refresh-and-replay settles it;
+ * a genuine "not allowed" is still a 403 after it.
+ */
+const staleRole = (res, json) => res.status === 403 && json?.error?.code === "FORBIDDEN";
+
 export async function api(method, path, body, headers = {}) {
   let { res, json } = await raw(method, path, body, headers);
-  if (res.status === 401 && !path.startsWith("/auth/") && hasSession()) {
+  if ((res.status === 401 || staleRole(res, json)) && !path.startsWith("/auth/") && hasSession()) {
     const r = await refreshOnce();
     if (r.res.ok) ({ res, json } = await raw(method, path, body, headers));
   }

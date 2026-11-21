@@ -11,6 +11,9 @@ import { NotFound } from "./pages/NotFound.jsx";
 import { OrganizerHome } from "./pages/organizer/OrganizerHome.jsx";
 import { EventEditor } from "./pages/organizer/EventEditor.jsx";
 import { Analytics } from "./pages/organizer/Analytics.jsx";
+import { ApplyOrganizer } from "./pages/ApplyOrganizer.jsx";
+import { AdminPage } from "./pages/admin/AdminPage.jsx";
+import { AdminOrder } from "./pages/admin/AdminOrder.jsx";
 import { StaffHome } from "./pages/StaffHome.jsx";
 import { Skeleton } from "./components/ui.jsx";
 
@@ -19,6 +22,7 @@ const ScannerPage = lazy(() =>
   import("./pages/staff/ScannerPage.jsx").then((m) => ({ default: m.ScannerPage })),
 );
 const staffOnly = (page) => <RequireRole roles={["staff"]}>{page}</RequireRole>;
+const adminOnly = (page) => <RequireRole roles={["admin"]}>{page}</RequireRole>;
 
 const organizerOnly = (page) => <RequireRole roles={["organizer"]}>{page}</RequireRole>;
 
@@ -52,6 +56,16 @@ export default function App() {
             </Suspense>,
           )}
         />
+        <Route
+          path="apply"
+          element={
+            <RequireRole roles={["buyer", "organizer"]}>
+              <ApplyOrganizer />
+            </RequireRole>
+          }
+        />
+        <Route path="admin" element={adminOnly(<AdminPage />)} />
+        <Route path="admin/orders/:id" element={adminOnly(<AdminOrder />)} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

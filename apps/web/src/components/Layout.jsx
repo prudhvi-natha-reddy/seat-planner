@@ -12,13 +12,23 @@ function NavItems({ me, onLogout, loggingOut, vertical }) {
         Shows
       </NavLink>
       {me?.role === "buyer" && (
-        <NavLink to="/tickets" className={linkClass}>
-          My tickets
-        </NavLink>
+        <>
+          <NavLink to="/tickets" className={linkClass}>
+            My tickets
+          </NavLink>
+          <NavLink to="/apply" className={linkClass}>
+            Organize
+          </NavLink>
+        </>
       )}
       {me?.role === "organizer" && (
         <NavLink to="/organizer" className={linkClass}>
           My events
+        </NavLink>
+      )}
+      {me?.role === "admin" && (
+        <NavLink to="/admin" className={linkClass}>
+          Admin
         </NavLink>
       )}
       {me?.role === "staff" && (

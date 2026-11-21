@@ -510,3 +510,32 @@ step implemented them.
   the form with the same bounds as the API. A buyer whose hold is refused for the limit is told how
   many more they can hold; organizer, staff and admin accounts trying to hold seats are told only
   buyer accounts can book.
+
+### Step 8: admin page and "Apply to organize" (web)
+
+- **`/admin`, "Support desk"**, with five tabs: Overview (platform numbers, pending applications,
+  failed refunds), Applications, Users, Orders and Audit log. Search, filters and the page number
+  live in the URL, so back, refresh and shared links land on the same view; the previous page stays
+  on screen while the next loads. `/admin/orders/:id` shows everything support needs (payment,
+  refund and its Razorpay id, tickets, webhook summaries, background jobs, audit trail) and only the
+  actions that apply to the order's state: release a hold; refund the whole order (hidden, with an
+  explanation, once a ticket was scanned); retry a failed refund.
+- **Every action opens a reason form first** (`ReasonAction`): nothing is sent until a reason of at
+  least 3 characters is written and the action confirmed, and the warning says what will happen
+  ("the seats go back on sale", "removed from every event's staff list").
+- **"Apply to organize"** (`/apply`, "Organize" in a buyer's menu): one form, then the status of the
+  application, the admin's reason if it was rejected, and a way to apply again.
+- **A changed role reaches the session without logging out.** The access token carries the role for
+  up to 15 minutes, while `/me` reads it from the database, so right after a promotion the page
+  already showed "organizer" but organizer API calls got 403 (found by the end-to-end check). The API
+  client now treats a 403 `FORBIDDEN` as possibly stale: it refreshes the session once (which
+  re-reads the role) and replays the request; a genuine 403 is still a 403 after that one refresh
+  (unit-tested, no loop). The apply page's "Go to your organizer account" refreshes first.
+- **Navigation by role**: admins see "Admin" and no buyer pages; buyers see "My tickets" and
+  "Organize".
+- **End to end** (`pnpm e2e:admin`, real Razorpay test mode): a buyer applies, the demo admin
+  approves with a reason, the buyer switches to their organizer account; the admin makes another
+  account staff; a third buyer pays and the admin finds the order by email and refunds the whole
+  order (Razorpay answered "pending", so the refund showed as `PROCESSING`, the new state working
+  against the real API); the buyer's order page explains the refund; the audit log shows all three
+  actions with their reasons; the admin cannot open buyer pages.

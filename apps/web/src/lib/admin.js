@@ -1,0 +1,54 @@
+/** Pure helpers for the admin pages (unit-tested). */
+
+/** "?q=x&page=2" from an object, leaving out empty values (so URLs stay short and readable). */
+export function toQuery(params) {
+  const entries = Object.entries(params).filter(
+    ([, v]) => v !== undefined && v !== null && String(v).trim() !== "",
+  );
+  return entries.length ? `?${new URLSearchParams(entries.map(([k, v]) => [k, String(v)]))}` : "";
+}
+
+export const ACTION_LABELS = {
+  ROLE_CHANGED: "Role changed",
+  APPLICATION_APPROVED: "Application approved",
+  APPLICATION_REJECTED: "Application rejected",
+  HOLD_RELEASED: "Hold released",
+  ORDER_REFUNDED: "Order refunded",
+  REFUND_RETRIED: "Refund retried",
+};
+
+export const REFUND_STATE_LABELS = {
+  PENDING: "Refund pending",
+  PROCESSING: "Refund processing",
+  SUCCEEDED: "Refunded",
+  FAILED: "Refund failed",
+};
+
+/** One line saying what an audit record did, from its details (never trusts the shape blindly). */
+export function describeAudit(entry) {
+  const d = entry.details ?? {};
+  switch (entry.action) {
+    case "ROLE_CHANGED":
+      return `${d.email ?? "Account"}: ${d.from} → ${d.to}${d.removedAssignments ? ` (removed from ${d.removedAssignments} event staff list${d.removedAssignments === 1 ? "" : "s"})` : ""}`;
+    case "APPLICATION_APPROVED":
+      return `${d.organization ?? "Application"}: now an organizer`;
+    case "APPLICATION_REJECTED":
+      return `${d.organization ?? "Application"}: rejected`;
+    case "HOLD_RELEASED":
+      return `${d.seats ?? "?"} seat${d.seats === 1 ? "" : "s"} released`;
+    case "ORDER_REFUNDED":
+      return `${d.tickets ?? "?"} ticket${d.tickets === 1 ? "" : "s"} cancelled, payment ${d.paymentId ?? ""} refunded`.trim();
+    case "REFUND_RETRIED":
+      return `Retried refund of ${d.paymentId ?? "payment"}${d.previousError ? ` (was: ${d.previousError})` : ""}`;
+    default:
+      return entry.action;
+  }
+}
+
+/** "Page 2 of 5 · 93 results" */
+export const pagerText = ({ page, pages, total }) =>
+  `Page ${page} of ${pages} · ${total.toLocaleString("en-IN")} result${total === 1 ? "" : "s"}`;
+
+export const MIN_REASON = 3;
+export const reasonError = (text) =>
+  text.trim().length >= MIN_REASON ? null : "Write a short reason: it goes in the audit log.";
