@@ -441,7 +441,8 @@ export function createPaymentsService({ razorpay, env }) {
    */
   async function reconcile(providerOrderId) {
     const order = await Order.findOne({ providerOrderId }, { status: 1 }).lean();
-    // Settled already: nothing to look for. (Razorpay accepts only one payment per paid order.)
+    // Settled already: nothing to look for. (Checkout takes no new payment on a paid order; an extra
+    // one that still lands, such as a late bank authorization, is refunded by settle on its webhook.)
     if (!order || order.status === "PAID" || order.status === "REFUNDED") return;
     const { items = [] } = await razorpay.fetchOrderPayments(providerOrderId);
     let stillRunning = false;

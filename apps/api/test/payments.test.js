@@ -264,14 +264,19 @@ describe("Checkout callback: signature verified on the server", () => {
     expect(await liveTickets({ orderId: c.order._id })).toBe(0);
   });
 
-  it("a payment Razorpay reports as failed is not accepted", async () => {
-    const c = await checkedOut(1);
-    const payment = rzp.pay(c.checkout.providerOrderId, { status: "failed" });
-    const res = await confirm(c.buyer, c.order._id, rzp.checkoutResponse(payment));
-    expect(res.status).toBe(402);
-    expect(res.body.error.code).toBe("PAYMENT_NOT_COMPLETED");
-    expect((await orderDoc(c.order._id)).status).toBe("PAYMENT_IN_PROGRESS");
-  });
+  it.each(["failed", "created", "refunded"])(
+    "a valid signature is not enough: a payment Razorpay reports as %s is refused",
+    async (status) => {
+      const c = await checkedOut(1);
+      const payment = rzp.pay(c.checkout.providerOrderId, { status });
+      const res = await confirm(c.buyer, c.order._id, rzp.checkoutResponse(payment));
+      expect(res.status).toBe(402);
+      expect(res.body.error.code).toBe("PAYMENT_NOT_COMPLETED");
+      expect((await orderDoc(c.order._id)).status).toBe("PAYMENT_IN_PROGRESS");
+      expect(await Ticket.countDocuments({ orderId: c.order._id })).toBe(0);
+      expect(rzp.calls.some((x) => x.path.endsWith("/capture"))).toBe(false);
+    },
+  );
 
   it("an authorized payment (automatic capture off) is captured through the API first", async () => {
     const c = await checkedOut(1);
@@ -343,6 +348,74 @@ describe("webhooks", () => {
     expect(stored).not.toContain(payment.contact);
   });
 
+  it("every delivery we record keeps only the summary fields, never the payload", async () => {
+    const c = await checkedOut(1);
+    // A card payment as Razorpay sends it: the buyer's email, phone, UPI id and card details.
+    const payment = Object.assign(rzp.pay(c.checkout.providerOrderId), {
+      method: "card",
+      card: {
+        id: "card_mockCardHolder1",
+        entity: "card",
+        name: "Asha Cardholder",
+        last4: "4366",
+        network: "Visa",
+        type: "credit",
+        issuer: "HDFC",
+      },
+    });
+    const other = await checkedOut(1);
+    const failed = rzp.pay(other.checkout.providerOrderId, { status: "failed" });
+    const stranger = { ...payment, id: "pay_stranger0002", order_id: "order_notours0002" };
+    const refund = {
+      id: "rfnd_summary000001",
+      entity: "refund",
+      amount: payment.amount,
+      payment_id: payment.id,
+      status: "processed",
+    };
+
+    const personalData = [
+      payment.email,
+      payment.contact,
+      payment.vpa,
+      payment.card.name,
+      payment.card.id,
+    ];
+    const deliveries = [
+      rzp.webhook("payment.captured", { payment }), // applied
+      rzp.webhook("order.paid", { payment }), // already applied
+      rzp.webhook("payment.failed", { payment: failed }), // nothing to do
+      rzp.webhook("payment.captured", { payment: stranger }), // not one of our orders
+      rzp.webhook("refund.processed", { refund, payment }), // a refund we never asked for
+    ];
+    // The payloads really do carry it (so the checks below are not passing vacuously).
+    for (const personal of personalData) expect(deliveries[0].body).toContain(personal);
+
+    const outcomes = [];
+    for (const delivery of deliveries) outcomes.push((await deliver(delivery)).body.outcome);
+    expect(outcomes).toEqual(["PAID", "ALREADY_PAID", "IGNORED", "UNKNOWN_ORDER", "UNKNOWN_ORDER"]);
+
+    const summaryFields = [
+      ...["providerEventId", "event", "providerOrderId", "providerPaymentId", "providerRefundId"],
+      ...["amountCents", "outcome", "processedAt"],
+      ...["_id", "createdAt", "updatedAt", "__v"],
+    ];
+    const rows = await WebhookEvent.find().lean();
+    expect(rows).toHaveLength(5);
+    for (const row of rows) {
+      expect(Object.keys(row).filter((key) => !summaryFields.includes(key))).toEqual([]);
+    }
+    // Nor does the payloads' personal data reach anything else we write when a payment arrives.
+    const written = JSON.stringify([
+      rows,
+      await Order.find().lean(),
+      await OutboxJob.find().lean(),
+    ]);
+    for (const personal of personalData) {
+      expect(written).not.toContain(personal);
+    }
+  });
+
   it("the same webhook delivered 5 times at once creates one set of tickets", async () => {
     const c = await checkedOut(2);
     const delivery = rzp.webhook("payment.captured", {
@@ -408,6 +481,103 @@ describe("webhooks", () => {
     });
     delete delivery.headers["X-Razorpay-Event-Id"];
     expect((await deliver(delivery)).status).toBe(400);
+  });
+});
+
+describe("one set of tickets per order, whether the callback or a webhook confirms it", () => {
+  const ticketIds = async (orderId) =>
+    (await Ticket.find({ orderId }).sort({ _id: 1 }).lean()).map((t) => String(t._id));
+  const ticketEmails = () => OutboxJob.countDocuments({ type: "email", "payload.kind": "tickets" });
+
+  it("callback first, webhooks later: they are recorded and change nothing", async () => {
+    const c = await checkedOut(2);
+    const payment = rzp.pay(c.checkout.providerOrderId);
+    const paid = await confirm(c.buyer, c.order._id, rzp.checkoutResponse(payment));
+    expect(paid.body.outcome).toBe("PAID");
+    const issued = await ticketIds(c.order._id);
+    expect(issued).toHaveLength(2);
+
+    emitted = [];
+    for (const event of ["payment.captured", "order.paid"]) {
+      const delivery = rzp.webhook(event, { payment });
+      const res = await deliver(delivery);
+      expect(res.status).toBe(200);
+      expect(res.body.outcome).toBe("ALREADY_PAID");
+      const row = await WebhookEvent.findOne({ providerEventId: delivery.eventId }).lean();
+      expect(row.outcome).toBe("ALREADY_PAID");
+    }
+    expect(await ticketIds(c.order._id)).toEqual(issued); // the same tickets, no new ones
+    expect(await ticketEmails()).toBe(1);
+    expect(emitted).toEqual([]); // nothing announced twice
+  });
+
+  it("webhook first, callback later: the buyer's page still gets the paid order", async () => {
+    const c = await checkedOut(2);
+    const payment = rzp.pay(c.checkout.providerOrderId);
+    expect((await deliver(rzp.webhook("payment.captured", { payment }))).body.outcome).toBe("PAID");
+    const issued = await ticketIds(c.order._id);
+
+    const res = await confirm(c.buyer, c.order._id, rzp.checkoutResponse(payment));
+    expect(res.status).toBe(200);
+    expect(res.body.outcome).toBe("ALREADY_PAID");
+    expect(res.body.order.status).toBe("PAID");
+    expect(await ticketIds(c.order._id)).toEqual(issued);
+    expect(await ticketEmails()).toBe(1);
+  });
+
+  it("a second, different payment for a paid order is refunded, never ticketed", async () => {
+    const c = await checkedOut(2);
+    const first = rzp.pay(c.checkout.providerOrderId);
+    await confirm(c.buyer, c.order._id, rzp.checkoutResponse(first));
+    const issued = await ticketIds(c.order._id);
+
+    // More money on the same Razorpay order (a late UPI payment after the buyer retried, say): one
+    // payment confirmed by two webhooks, another by the Checkout callback.
+    const second = rzp.pay(c.checkout.providerOrderId);
+    const third = rzp.pay(c.checkout.providerOrderId);
+    const results = [
+      await deliver(rzp.webhook("payment.captured", { payment: second })),
+      await deliver(rzp.webhook("order.paid", { payment: second })),
+      await confirm(c.buyer, c.order._id, rzp.checkoutResponse(third)),
+    ];
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(results.map((r) => r.body.outcome)).toEqual(Array(3).fill("DUPLICATE_PAYMENT_REFUNDED"));
+    expect(results[2].body.order.status).toBe("PAID");
+
+    const order = await orderDoc(c.order._id);
+    expect(order.status).toBe("PAID");
+    expect(order.payment.providerPaymentId).toBe(first.id);
+    expect(await ticketIds(c.order._id)).toEqual(issued);
+    expect(await ticketEmails()).toBe(1);
+
+    await runOutbox(); // the tickets email, and one refund per extra payment
+    expect(rzp.refunds.get(first.id)).toBeUndefined();
+    expect(rzp.refunds.get(second.id)).toHaveLength(1); // two webhooks, still one refund
+    expect(rzp.refunds.get(third.id)).toHaveLength(1);
+    expect(rzp.refunds.get(second.id)[0].amount).toBe(second.amount);
+  });
+
+  it("two payments confirmed by callback and webhooks all at once: one set, the other refunded", async () => {
+    const c = await checkedOut(2);
+    const a = rzp.pay(c.checkout.providerOrderId);
+    const b = rzp.pay(c.checkout.providerOrderId);
+    const results = await Promise.all([
+      confirm(c.buyer, c.order._id, rzp.checkoutResponse(a)),
+      deliver(rzp.webhook("payment.captured", { payment: a })),
+      confirm(c.buyer, c.order._id, rzp.checkoutResponse(b)),
+      deliver(rzp.webhook("payment.captured", { payment: b })),
+      deliver(rzp.webhook("order.paid", { payment: b })),
+    ]);
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
+    expect(results.filter((r) => r.body.outcome === "PAID")).toHaveLength(1);
+    expect(await Ticket.countDocuments({ orderId: c.order._id })).toBe(2);
+    expect(await ticketEmails()).toBe(1);
+
+    const kept = (await orderDoc(c.order._id)).payment.providerPaymentId;
+    const extra = kept === a.id ? b : a;
+    await runOutbox();
+    expect(rzp.refunds.get(kept)).toBeUndefined();
+    expect(rzp.refunds.get(extra.id)).toHaveLength(1);
   });
 });
 
