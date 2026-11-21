@@ -82,7 +82,7 @@ Store money as integer paise (`priceCents`), never floats. Use timestamps on eve
 | Collection      | Fields                                                                                                                  | Indexes and notes                                                                                                                                                         |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `users`         | email, passwordHash, name, role                                                                                         | unique `email`                                                                                                                                                            |
-| `events`        | organizerId, title, description, venue, startsAt, salesOpenAt, salesCloseAt, status (`draft`, `published`, `cancelled`), maxTicketsPerBuyer (1-20, default 6; Phase 8) | `{ status, startsAt }`                                                                                                                                                    |
+| `events`        | organizerId, title, description, venue, startsAt, salesOpenAt, salesCloseAt, status (`draft`, `published`, `cancelled`), maxTicketsPerBuyer (default 6, agreed; range 1-20 _Proposed, Phase 8_) | `{ status, startsAt }`                                                                                                                                                    |
 | `sections`      | eventId, name, priceCents, color                                                                                        | `{ eventId }`                                                                                                                                                             |
 | `seats`         | eventId, sectionId, rowLabel, seatNumber, x, y                                                                          | unique `{ eventId, rowLabel, seatNumber }`; `{ eventId }`                                                                                                                 |
 | `orders` | userId, eventId, items: [{ seatId, priceCents }], totalCents, status, holdExpiresAt, idempotencyKey, providerOrderId, payment { providerPaymentId, amountCents, method, capturedAt }, refund { reason (`SEATS_TAKEN`, `AMOUNT_MISMATCH`, `EVENT_UNAVAILABLE`, `PURCHASE_LIMIT`, `SUPPORT`), status (`PENDING` → `PROCESSING` → `SUCCEEDED`, or `FAILED`; Phase 8), providerPaymentId, providerRefundId, amountCents, requestedAt, processedAt } | status: `PENDING`, `PAYMENT_IN_PROGRESS`, `PAID`, `EXPIRED`, `CANCELLED`, `REFUNDED`. Unique `{ userId, idempotencyKey }`; unique `providerOrderId`; `{ eventId, status }`; `{ userId, createdAt }`; `refund.providerPaymentId` |
@@ -164,7 +164,7 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
 
 ## Frontend
 
-- **Pages:** Home/event list, Event detail with seat map, Login, Register, Checkout (countdown + pay), Order confirmation, My tickets, Organizer: My events, Create/edit event, Seat-map generator, Analytics; Staff: Scanner.
+- **Pages:** Home/event list, Event detail with seat map, Login, Register, Checkout (countdown + pay), Order confirmation, My tickets, Apply to organize, Organizer: My events, Create/edit event, Seat-map generator, Analytics; Staff: Scanner (camera + manual entry, recent scans); Admin: Support desk (applications, users and roles, orders with support actions, audit log, platform stats).
 - **Seat map:** SVG from seat `x`, `y`. Statuses: available, selected, held, sold, distinguished by colour **and** pattern or icon. Seat statuses in a normalized `Map<seatId, status>` so a socket update changes only the named seats. Zoom/pan with a `viewBox` transform. Keyboard selectable.
 - **Behaviour:** countdown from server `holdExpiresAt` corrected by a server-time offset; on 409, highlight and deselect the taken seats and keep the rest; disable pay while a request is in flight; loading skeletons, empty states and clear errors everywhere.
 
@@ -175,6 +175,7 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
 - Ownership and role checks on every route (no IDOR).
 - QR payload = ticket id + HMAC-SHA256 signature with a server secret, validated only on the server (the scanner sends the raw text). Scan = check the staff assignment and the signature, then, in one transaction, a conditional update `{ _id, status: VALID } → USED` and the `scanLogs` row; simultaneous scans conflict and retry, so exactly one is `VALID`. Log every scan.
 - Redis sliding-window rate limits on login, holds and checkout, per user and per IP.
+- A role changed by an admin reaches the person's session at once: the web client treats a 403 `FORBIDDEN` as a possibly stale role, refreshes the session once (the refresh re-reads the role from the database) and replays the request; a genuine 403 stays a 403. Admin routes re-check the role in the database on every request. _(Proposed, Phase 8: awaiting approval.)_
 - `helmet`, CORS allowlist, Zod on every input, no raw user input in queries (guard against NoSQL operator injection, for example strip keys starting with `$`).
 
 ## Testing
@@ -188,8 +189,9 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
   - Redis flushed mid-flow → second ticket rejected by the unique index.
   - Double scan → `VALID` then `ALREADY_USED`.
   - User A cannot read user B's order or tickets.
+  - Phase 8: 10 simultaneous scans of one ticket → exactly one `VALID`; scan and log atomic; unassigned staff and other-event tickets → `WRONG_EVENT`; two orders of one buyer settling at once cannot pass the purchase limit; two admins demoting each other never leave zero admins; a support refund racing a gate scan resolves one way only; every admin action writes exactly one audit record and a failed one writes none; analytics totals match an independent count.
 - **Payments:** the Razorpay client runs against a mock of Razorpay's HTTP API in tests (no fake provider in the app). `pnpm razorpay:check` and `pnpm e2e:purchase` use the real test-mode API. _(Added and agreed 2026-11-21.)_
-- **E2E (Playwright):** two browser contexts race for one seat; full purchase with test payment.
+- **E2E (Playwright):** two browser contexts race for one seat; full purchase with test payment; Phase 8: `pnpm e2e:gate` (buy, then scan on a phone-sized scanner: valid, already used, invalid) and `pnpm e2e:admin` (apply and approve, promote to staff, support refund, audit log). _(Proposed, Phase 8: the two new scripts.)_
 - **Load (k6):** 5,000 virtual users holding random seats among 2,000 on one event (assert zero double holds and zero double tickets); flash-sale ramp recording p50/p95/p99 latency and error rate; WebSocket fan-out latency. Also run the naive Phase 3 version (git tag `naive-booking`) with the same script for a before/after comparison. Save results with machine details in `docs/load-test-results.md`. Never invent numbers.
 
 ## Deployment
@@ -232,6 +234,7 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
    >
    > Reasons in `docs/decisions.md`.
 8. **Gate, analytics, anti-fraud, admin:** scanner page + scan log (staff can scan only events they are assigned to; other events give `WRONG_EVENT`), organizer analytics, purchase caps. Admin page: approve "apply to organize" requests, manage roles (only admins grant admin), support actions on any order (view, cancel/refund, release a stuck hold). Admins no longer buy tickets (support powers instead of the blanket bypass). Every role change and support action is written to an `auditLogs` collection. _Done when:_ double scan gives `ALREADY_USED`, an unassigned staff member gets `WRONG_EVENT`, analytics totals match the data, and every admin action appears in the audit log.
+   > **Built 2026-11-21** in the nine agreed steps (one commit each). A few choices made while building go beyond the 17 decisions below; they are marked _Proposed, Phase 8_ in this spec and listed as "Spec changes for approval" at the end of the Phase 8 section of `docs/decisions.md`.
    > **Phase 8 decisions (agreed 2026-11-21).** Proposed as 12 plan decisions, approved with clarifications, then approved as this final list of 17:
    >
    > 1. **No admin bypass.** Removed from `requireRole`, order ownership, event ownership and the web page guard. Admins cannot hold seats, pay, or edit events; admin operations live only under `/api/v1/admin/*`, separate from buyer and organizer routes.

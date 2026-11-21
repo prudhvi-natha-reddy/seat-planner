@@ -15,7 +15,7 @@ import { createPaymentsService } from "../modules/payments/payments.service.js";
 import { startOutboxWorker } from "../modules/outbox/outbox.js";
 import { createOutboxHandlers } from "../modules/outbox/outbox.handlers.js";
 import { createMailer } from "../lib/mailer.js";
-import { seedDemoEvent, DEMO_ORGANIZER, DEMO_STAFF } from "./seed.js";
+import { seedDemoEvent, DEMO_ORGANIZER, DEMO_STAFF, DEMO_ADMIN } from "./seed.js";
 
 // Throwaway-data conveniences only. Razorpay credentials get NO default: they must be real test keys.
 const devEnv = {
@@ -43,7 +43,7 @@ server.listen(env.PORT, () => {
   logger.info(`api (in-memory mongo) on :${env.PORT}`);
   logger.info(
     `demo event ${event._id}; logins (password ${DEMO_ORGANIZER.password}): ` +
-      `organizer ${DEMO_ORGANIZER.email}, staff ${DEMO_STAFF.email}`,
+      `organizer ${DEMO_ORGANIZER.email}, staff ${DEMO_STAFF.email}, admin ${DEMO_ADMIN.email}`,
   );
 });
 

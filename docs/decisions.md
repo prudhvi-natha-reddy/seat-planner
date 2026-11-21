@@ -539,3 +539,48 @@ step implemented them.
   order (Razorpay answered "pending", so the refund showed as `PROCESSING`, the new state working
   against the real API); the buyer's order page explains the refund; the audit log shows all three
   actions with their reasons; the admin cannot open buyer pages.
+
+### Phase 8 "done when": status
+
+| Done when                                     | Shown by                                                                                                      |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Double scan gives `ALREADY_USED`              | `scan.test.js` (sequential and 10 simultaneous scans); `pnpm e2e:gate` in a real browser                      |
+| An unassigned staff member gets `WRONG_EVENT` | `scan.test.js` (also a ticket for another event, even for staff on both events)                               |
+| Analytics totals match the data               | `analytics.test.js` (hand-checked scenario and a randomised one against an independent count)                 |
+| Every admin action appears in the audit log   | `admin.test.js` counts the records after every action (and none for refused or failed ones); `pnpm e2e:admin` |
+
+### Spec changes for approval (made while building Phase 8)
+
+These go beyond the 17 agreed decisions. They are built and tested, and marked _Proposed, Phase 8_
+in `PROJECT_SPEC.md` where they appear there. Approve, change or reject each one by number.
+
+1. **Stale-role refresh in the web client.** A 403 `FORBIDDEN` makes the client refresh the session
+   once and replay the request, so a role changed by an admin takes effect at once instead of up to
+   15 minutes later. Found by the end-to-end check: a newly approved organizer saw the organizer
+   pages but got 403 from them. A genuine 403 is still a 403 after the one refresh.
+2. **Range of "tickets per buyer": 1 to 20** (default 6, as agreed). The decisions fixed the default
+   but not the range.
+3. **Manual entry means pasting text from a QR reader app.** Tickets do not print their code as text
+   (it is a credential: anyone who types it gets in, so Phase 7 kept it out of JSON and off the
+   page), so manual entry helps when this page's camera cannot start, not when a buyer's screen is
+   damaged. The alternative would be printing the code under each QR image.
+4. **Scan rate limit default: 120 per minute per staff member** (`RATE_LIMIT_SCANS_PER_STAFF`). The
+   decisions said scans are rate-limited but not how much; a busy gate does about one every 2-3
+   seconds.
+5. **Applications:** a rejected applicant may apply again, and an account can read its own latest
+   application after approval (it is an organizer by then).
+6. **Two new end-to-end scripts** in the testing section: `pnpm e2e:gate` and `pnpm e2e:admin`, both
+   against Razorpay's real test mode like `pnpm e2e:purchase`.
+
+### Known gaps after Phase 8
+
+- **Phone cameras need HTTPS** (localhost is exempt): testing the scanner on a phone over the LAN
+  needs a tunnel or manual entry. Production (Phase 10) is HTTPS.
+- **`html5-qrcode` has had no release since April 2023.** It is isolated in one component.
+- **No offline scanning:** the gate needs a connection; a scan is a server decision by design.
+- **Audit records are append-only through the application only**; direct database access could
+  still change them (database roles, Phase 10).
+- **A refund Razorpay reports as failed after the outbox finished** stays `FAILED` until an admin
+  retries it; nobody is notified beyond the Overview's "failed refunds" count (alerts: Phase 10
+  metrics).
+- **Rate limits** (scans, holds, checkout, login) are per instance until Redis (Phase 10).

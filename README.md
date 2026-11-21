@@ -1,6 +1,6 @@
 # Event Ticketing & Seat Planner
 
-Real-time MERN ticketing platform: exactly one buyer wins each seat. (Full README in Phase 8.)
+Real-time MERN ticketing platform: exactly one buyer wins each seat. (Full README in Phase 10.)
 
 ## Quick start without Docker
 
@@ -27,7 +27,20 @@ appear under **My tickets** with their QR codes, and the email is saved as an `.
 
 Open the same event in a second browser (or a private window): seats held, sold or released in one
 show up in the other within a second.
-Demo organizer login: `organizer@demo.test` / `demo-password-123`.
+Demo logins (password `demo-password-123` for all three): organizer `organizer@demo.test`, gate staff
+`staff@demo.test`, admin `admin@demo.test`.
+
+### Try the gate, analytics and the support desk
+
+- **Gate:** log in as `staff@demo.test`, open **My gates** → **Open scanner**. On a phone the camera
+  reads the ticket's QR code (cameras need HTTPS or localhost; over plain HTTP on a LAN use manual
+  entry: read the code with any QR reader app and paste the text). First scan: valid; again: already
+  used.
+- **Analytics:** log in as `organizer@demo.test`, **My events** → **Sales & analytics**.
+- **Support desk:** log in as `admin@demo.test`, **Admin**: approve organizer applications (buyers
+  apply under **Organize**), change roles (staff are existing accounts promoted here), find any order
+  by id, email or Razorpay id, release a stuck hold, refund a whole order, retry a failed refund.
+  Every action needs a written reason and appears in the audit log.
 
 ### Razorpay webhooks (optional locally)
 
@@ -47,10 +60,11 @@ pnpm --filter @ticketing/api seed
 pnpm dev:web
 ```
 
-Create a non-buyer account (public sign-up only makes buyers):
+Public sign-up only makes buyers; an admin promotes accounts from the support desk. To create the
+first admin of a fresh database:
 
 ```bash
-node apps/api/src/scripts/create-user.js org@example.com password123 "Olive" organizer
+node apps/api/src/scripts/create-user.js admin@example.com a-long-password "Ada" admin
 ```
 
 ## Test / lint
@@ -61,4 +75,6 @@ pnpm lint
 pnpm screenshots    # with the app running: phone + laptop screenshots in e2e/screenshots/
 pnpm e2e:realtime   # with the app running: two browsers, measures how fast holds reach the other one
 pnpm e2e:purchase   # with the app running: a full purchase through Razorpay's real test checkout
+pnpm e2e:gate       # with the app running: buy a ticket, then scan it on a phone-sized scanner page
+pnpm e2e:admin      # with the app running: applications, roles and a support refund, end to end
 ```
