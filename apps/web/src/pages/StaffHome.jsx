@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useMyAssignments } from "../api/organizer.js";
-import { Empty, ErrorBox, Notice, Skeleton, StatusBadge } from "../components/ui.jsx";
+import { Empty, ErrorBox, Skeleton, StatusBadge } from "../components/ui.jsx";
 import { dateParts } from "../lib/dates.js";
 
 export function StaffHome() {
@@ -12,11 +12,6 @@ export function StaffHome() {
       <p className="mt-3 max-w-xl text-ink-soft">
         The shows you can scan tickets for. An organizer adds you to their event&apos;s staff list.
       </p>
-      <div className="mt-6">
-        <Notice tone="info" title="Scanner coming soon">
-          The ticket scanner arrives in a later phase. This list is where you will open it.
-        </Notice>
-      </div>
       <div className="mt-8">
         {error && <ErrorBox error={error} />}
         {isPending && <Skeleton className="h-40" />}
@@ -50,12 +45,14 @@ export function StaffHome() {
                       {e.venue} · {d.weekday} {d.time}
                     </p>
                     {e.status === "published" && (
-                      <Link
-                        to={`/events/${e._id}`}
-                        className="mt-2 inline-block text-sm font-bold underline"
-                      >
-                        View the seat map
-                      </Link>
+                      <div className="mt-3 flex flex-wrap items-center gap-3">
+                        <Link to={`/staff/events/${e._id}/scan`} className="btn btn-primary btn-sm">
+                          Open scanner
+                        </Link>
+                        <Link to={`/events/${e._id}`} className="text-sm font-bold underline">
+                          View the seat map
+                        </Link>
+                      </div>
                     )}
                   </div>
                 </li>

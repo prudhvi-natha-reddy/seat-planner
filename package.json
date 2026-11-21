@@ -14,7 +14,8 @@
     "screenshots": "node e2e/screenshots.mjs",
     "e2e:realtime": "node e2e/realtime.mjs",
     "e2e:purchase": "node e2e/purchase.mjs",
-    "razorpay:check": "pnpm --filter @ticketing/api razorpay:check"
+    "razorpay:check": "pnpm --filter @ticketing/api razorpay:check",
+    "e2e:gate": "node --env-file-if-exists=.env e2e/gate.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

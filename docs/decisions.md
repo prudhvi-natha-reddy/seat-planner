@@ -464,3 +464,27 @@ step implemented them.
   check that refused or failed actions write none). Duplicate-payment refund jobs now carry their
   order id, so they appear on the admin order page.
 - **Seed**: `admin@demo.test` (demo password) so the admin pages can be tried.
+
+### Step 6: the scanner page (web)
+
+- **The browser only reads.** `/staff/events/:id/scan` sends whatever text the camera (or the manual
+  box) found to `POST /scan` and shows the server's verdict: a large green "Valid: let them in" with
+  the seat, red "Already used" (with the time, IST) or "Not a valid ticket", amber "Wrong event".
+  The verdict is an `aria-live` region and the phone vibrates (short buzz for valid, triple for
+  anything else), so staff can keep their eyes on the queue.
+- **`html5-qrcode` 2.3.8** (pinned) is the only new dependency, as the spec names it. It sits behind
+  one component (`QrScanner.jsx`) and is imported on demand, so it lives in its own chunk: the
+  scanner page is 6.7 kB and the library (375 kB) downloads only when a scanner opens; buyers
+  never load it. It has had no release since April 2023, which the wrapper keeps swappable.
+- **Repeat reads.** The library reports the same code on every video frame. A small filter lets a
+  code through once, ignores the same text for 3 seconds, and never delays a different code; a scan
+  already in flight blocks the next one.
+- **Manual entry** for when the camera cannot start (refused permission, no camera, or plain HTTP
+  on a phone): staff read the code with any QR reader app and paste the text. Tickets deliberately
+  do not print the code as text (it is a credential, Phase 7), so manual entry is a camera
+  fallback, not a fix for a damaged screen.
+- **End to end** (`pnpm e2e:gate`, real Razorpay test mode): buy a ticket, log in as the demo staff
+  account on a phone-sized screen, open the scanner (no camera in headless Chromium, so the fallback
+  shows), enter the code: VALID with the seat; again: ALREADY_USED; an edited code: INVALID; recent
+  scans lists all three. The script signs the ticket id with the dev `TICKET_QR_SECRET` itself,
+  which is exactly what the QR image contains.
