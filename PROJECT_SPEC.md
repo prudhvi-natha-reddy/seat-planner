@@ -94,6 +94,7 @@ Store money as integer paise (`priceCents`), never floats. Use timestamps on eve
 | `purchaseCounts` | eventId, userId, tickets | unique `{ eventId, userId }`. The purchase-limit ledger: live tickets per buyer per event, changed only inside the transactions that issue or cancel tickets, conditionally, so concurrent issuers conflict instead of both passing. _(Added, Phase 8.)_ |
 | `organizerApplications` | userId, organization, message, status (`PENDING`, `APPROVED`, `REJECTED`), reviewedBy, reviewedAt, decisionReason | unique partial `{ userId }` where `PENDING` (one pending application per user); `{ status, createdAt }`. _(Added, Phase 8.)_ |
 | `roleGuards` | _id (`admin-role`), version | One document, written by every transaction that grants or removes the admin role, so concurrent changes conflict and the platform can never be left without an admin. _(Added, Phase 8.)_ |
+| `deploymentMarkers` | _id (`production`), firstStartedAt, lastStartedAt | Written by the API at every production start. The demo seed refuses any database that carries it, whatever `NODE_ENV` says. _(Added, Phase 9.)_ |
 
 Item prices are copied into the order at hold time, so later price edits do not affect open orders. Totals are always computed on the server.
 

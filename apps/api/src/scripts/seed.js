@@ -14,6 +14,7 @@ import { Order } from "../modules/orders/order.model.js";
 import { Ticket } from "../modules/tickets/ticket.model.js";
 import { EventStaff } from "../modules/staff/eventStaff.model.js";
 import { eventsService } from "../modules/events/events.service.js";
+import { assertDemoSeedAllowed } from "../lib/demoGuard.js";
 
 // Fixed, public demo credentials. Never reuse this password anywhere real.
 export const DEMO_ORGANIZER = {
@@ -42,6 +43,8 @@ async function ensureUser({ email, password, name }, role) {
 }
 
 export async function seedDemoEvent() {
+  // Never against production, whatever NODE_ENV says (see lib/demoGuard.js).
+  await assertDemoSeedAllowed();
   const organizer = await ensureUser(DEMO_ORGANIZER, "organizer");
   await ensureUser(DEMO_ADMIN, "admin");
   const staff = await ensureUser(DEMO_STAFF, "staff");
@@ -101,7 +104,8 @@ export async function seedDemoEvent() {
   return eventsService.publish(event);
 }
 
-// Run only when executed directly (not when imported by tests).
+// Run only when executed directly (not when imported by tests). It prints the demo logins: the seed
+// cannot run against production, so they are never printed there.
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await connectDb(loadMongoUri());
   const event = await seedDemoEvent();

@@ -33,7 +33,11 @@ export function StaffStep({ event, onNext }) {
           <Field
             id="staff-email"
             label="Staff member's email"
-            hint="Staff accounts are created by an admin. To try it, use the demo account staff@demo.test."
+            hint={
+              import.meta.env.DEV
+                ? "Staff accounts are created by an admin. To try it, use the demo account staff@demo.test."
+                : "Staff accounts are created by an admin."
+            }
           >
             <input
               id="staff-email"

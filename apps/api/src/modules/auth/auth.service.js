@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import { AppError } from "../../lib/errors.js";
 import { User } from "./user.model.js";
 import { RefreshToken } from "./refreshToken.model.js";
+import { isDemoEmail } from "../../lib/demoGuard.js";
 
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const invalid = () => new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password");
@@ -13,6 +14,8 @@ const invalid = () => new AppError(401, "INVALID_CREDENTIALS", "Invalid email or
 const DUMMY_HASH = await argon2.hash("not-a-real-password");
 
 export function createAuthService(env) {
+  // Demo accounts (published password) never work in production: see lib/demoGuard.js.
+  const demoBlocked = (email) => env.NODE_ENV === "production" && isDemoEmail(email);
   const signAccess = (user) =>
     jwt.sign({ role: user.role }, env.JWT_ACCESS_SECRET, {
       subject: String(user._id),
@@ -43,6 +46,9 @@ export function createAuthService(env) {
   return {
     async register({ email, password, name }) {
       // Public registration can only ever create buyers; elevated roles are granted out-of-band.
+      if (demoBlocked(email)) {
+        throw new AppError(400, "EMAIL_NOT_ALLOWED", "This email address cannot be used");
+      }
       try {
         const user = await User.create({
           email,
@@ -60,7 +66,8 @@ export function createAuthService(env) {
     async login({ email, password }) {
       const user = await User.findOne({ email });
       const ok = await argon2.verify(user?.passwordHash ?? DUMMY_HASH, password);
-      if (!user || !ok) throw invalid();
+      // Same answer and timing as a wrong password: nothing tells the caller the account exists.
+      if (!user || !ok || demoBlocked(email) || demoBlocked(user.email)) throw invalid();
       return startSession(user);
     },
 
@@ -82,6 +89,10 @@ export function createAuthService(env) {
       }
       const user = await User.findById(claimed.userId);
       if (!user) throw new AppError(401, "UNAUTHENTICATED", "Invalid refresh token");
+      if (demoBlocked(user.email)) {
+        await RefreshToken.updateMany({ familyId: claimed.familyId }, { revokedAt: new Date() });
+        throw new AppError(401, "UNAUTHENTICATED", "Invalid refresh token");
+      }
       return {
         user: publicUser(user),
         accessToken: signAccess(user),

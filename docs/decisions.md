@@ -646,3 +646,37 @@ approval, which the build must meet:
 **Build order** (one commit each, standard regression run after each): (1) demo accounts;
 (2) security review fixes, live-update session rules, webhook limit, CSP; (3) performance;
 (4) memory and shutdown; (5) docs and the review log.
+
+### Step 1: demo accounts never in production
+
+- **Three safeguards, each enough on its own** (`lib/demoGuard.js`):
+  1. **The demo seed refuses production**, and not only by `NODE_ENV`. It refuses when
+     `NODE_ENV=production`; when the database carries the production marker (written by the API at
+     every production start, so a database that has ever run in production stays refused even if
+     `NODE_ENV` is later missing or wrong); and when the database is not on this machine or the
+     Compose `mongo` service, unless `ALLOW_DEMO_SEED_REMOTE=yes` is set for that run (the opt-in
+     never overrides the marker). It checks before writing anything.
+  2. **The API refuses to start in production** while any demo account exists, naming them and
+     saying how to remove them. It marks the database first.
+  3. **Sign-up, login and refresh refuse demo emails in production.** Login answers exactly like a
+     wrong password (same code, and the password hash is still checked, so the timing matches);
+     refresh also revokes the session family; sign-up answers `EMAIL_NOT_ALLOWED` (otherwise
+     someone could register `x@demo.test` and stop the next production start).
+- **Matching is normalized and case-insensitive:** Unicode NFKC, trimmed, lower case, the domain
+  `demo.test` and its subdomains, with or without a trailing dot; look-alikes such as
+  `demo.test@gmail.com` or `x@demo.testing.com` are not matched. The database check uses the same
+  rule as a case-insensitive pattern, so a hand-inserted `Admin@Demo.TEST` is found.
+- **Demo credentials are never shown in production.** The event editor's staff step named the demo
+  staff account to every organizer (finding SR-2); it is now development-only, and a production
+  build contains neither the demo domain nor the demo password (checked by searching the bundle).
+  The seed prints the logins only when it runs, which it cannot do against production.
+- **No elevated account with a public or weak password.** `create-user` refuses the published demo
+  password and anything under 12 characters for organizer, staff and admin accounts, and refuses
+  demo addresses against production (by `NODE_ENV` or the marker). This is also how the Phase 10
+  demo organizer will be provisioned privately.
+- **Development is unchanged:** the demo accounts still seed and log in locally (tested).
+- **Tested** (`demoGuard.test.js`, 11 tests): the matching rules; the seed refused by
+  `NODE_ENV`, by the marker with `NODE_ENV` unset or `development`, and for a remote database;
+  start-up refused with a hand-inserted mixed-case demo account; production login, sign-up and
+  refresh refused while real accounts work; the `create-user` rules. Checked by mutation: without
+  the refresh guard, a demo session refreshed in production (200).
