@@ -618,3 +618,31 @@ clarifications recorded under each one.
   against whatever database it is pointed at. The Phase 9 plan fixes this. It also conflicts with
   the Deployment section's public demo event for recruiters, which must then work without demo
   logins (proposal in the plan).
+
+## Phase 9: decisions (agreed 2026-11-21) and plan
+
+The six decisions are listed under Phase 9 in `PROJECT_SPEC.md`. Clarifications given with the
+approval, which the build must meet:
+
+1. **Demo accounts:** keep all three production safeguards; do not rely only on `NODE_ENV` (a
+   missing or wrong `NODE_ENV` must not let the demo seed reach a production database); match demo
+   emails normalized and case-insensitively; never expose demo credentials in production.
+2. **Recruiter demo:** no shared recruiter, admin or gate-staff credentials; document how the
+   production demo organizer is provisioned privately; never create an organizer with a public or
+   default password; built in Phase 10.
+3. **Live updates:** logout and role changes invalidate all of the user's existing connections;
+   tests cover several simultaneous connections and several devices; reconnection uses the
+   current session and permissions.
+4. **Webhook limit:** generous per-IP limit for realistic retry bursts, without claiming a
+   legitimate retry can never be limited; idempotency, duplicate handling, signature and payment
+   verification unchanged; tests for a realistic burst and for rejection.
+5. **CSP:** minimum Razorpay allowlist; complete checkout flow tested under the policy; directives
+   and domains documented; Phase 10's proxy keeps the same policy.
+6. **Review log:** severity, area, evidence, remediation, regression test; fixed vs accepted risk
+   vs unresolved.
+7. **Tests:** query-plan tests not tied to one plan shape; connection and shutdown tests clean up
+   even when an assertion fails; no existing coverage weakened or removed.
+
+**Build order** (one commit each, standard regression run after each): (1) demo accounts;
+(2) security review fixes, live-update session rules, webhook limit, CSP; (3) performance;
+(4) memory and shutdown; (5) docs and the review log.
