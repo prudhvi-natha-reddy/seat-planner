@@ -195,6 +195,22 @@ describe("organizer applications", () => {
     ).toBe("APPROVED");
   });
 
+  it("a rejected applicant can apply again; the new application is the one they see", async () => {
+    const admin = await userWithAuth("admin");
+    const buyer = await userWithAuth("buyer");
+    const first = (await applyAs(buyer)).body.application._id;
+    await api("post", `/admin/applications/${first}/reject`, admin.headers).send(REASON);
+    const mine = (await api("get", "/me/organizer-application", buyer.headers)).body.application;
+    expect(mine).toMatchObject({ status: "REJECTED", decisionReason: REASON.reason });
+
+    const again = await applyAs(buyer, "Second try Events");
+    expect(again.status).toBe(201);
+    const latest = (await api("get", "/me/organizer-application", buyer.headers)).body.application;
+    expect(latest).toMatchObject({ status: "PENDING", organization: "Second try Events" });
+    // Still only one pending at a time.
+    expect((await applyAs(buyer)).status).toBe(409);
+  });
+
   it("reject leaves the role alone; approving someone who is no longer a buyer is refused atomically", async () => {
     const admin = await userWithAuth("admin");
     const a = await userWithAuth("buyer");

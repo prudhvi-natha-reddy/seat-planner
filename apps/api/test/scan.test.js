@@ -198,6 +198,19 @@ describe("scanning a ticket", () => {
     expect(third.status).toBe(429);
     expect(third.headers["retry-after"]).toBeDefined();
   });
+
+  it("unsuccessful attempts count towards the limit too (forged codes cannot be tried freely)", async () => {
+    const limited = buildApp({ env: { RATE_LIMIT_SCANS_PER_STAFF: "3" } });
+    const g = await gate(1);
+    const answers = [];
+    for (const code of ["forged-1", "forged-2", "not even close"]) {
+      answers.push((await scan(g.staff, g.eventId, code, limited)).body.result);
+    }
+    expect(answers).toEqual(["INVALID", "INVALID", "INVALID"]);
+    // The limit is used up by the failures: even a genuine ticket now waits.
+    expect((await scan(g.staff, g.eventId, g.qr(g.tickets[0]), limited)).status).toBe(429);
+    expect((await ticketDoc(g.tickets[0]._id)).status).toBe("VALID");
+  });
 });
 
 describe("scan history", () => {
