@@ -337,3 +337,26 @@ sold, QR codes on My tickets, the tickets email written; a declined payment leav
   `api.razorpay.com` (frames) when one is added (Phase 9/10).
 - **The webhook route is not rate limited.** The signature check is cheap; per-IP limits come with
   the reverse proxy (Phase 9/10).
+
+## Phase 8: gate, analytics, anti-fraud, admin
+
+The 17 agreed decisions are listed under Phase 8 in `PROJECT_SPEC.md`. This section records how each
+step implemented them.
+
+### Step 1: no admin bypass, admin-only middleware, audit log
+
+- **The bypass is gone in all four places**: `requireRole`, `getOwnedOrder`, event ownership and the
+  web `RequireRole` guard. It used to let an admin hold seats, release, check out and confirm
+  payment for any buyer's order, and edit, publish or staff any organizer's event. Tested: admins
+  now get 403 on buyer and organizer routes, and 404 on buyers' orders and organizers' drafts.
+- **`requireAdmin` re-reads the account on every request** instead of trusting the role in the access
+  token. A demoted or deleted admin loses access immediately rather than when the token expires
+  (up to 15 minutes). One indexed read per admin request is negligible.
+- **Audit records are written inside the action's transaction.** `recordAudit(session, ...)` refuses
+  to run without an active transaction, so an action and its record commit together or not at all.
+  Each record holds actor, action, target, a required reason, details (for example the role before
+  and after) and a timestamp. Tested: an action that aborts after logging leaves no record.
+- **Append-only through the application.** The model's hooks make every Mongoose update, replace and
+  delete throw (`updateOne`, `findOneAndUpdate`, `deleteMany`, `doc.save()` on an existing row,
+  `bulkWrite`, and so on, 13 paths tested), and no route updates or deletes audit rows. Direct
+  database access could still change them; restricting that is a database-role concern (Phase 10).

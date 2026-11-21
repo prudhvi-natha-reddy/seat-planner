@@ -8,8 +8,7 @@ import { Seat } from "../seats/seat.model.js";
 import { generateSeats } from "../seats/seatMap.js";
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const isAdmin = (user) => user?.role === "admin";
-const owns = (event, user) => !!user && (isAdmin(user) || String(event.organizerId) === user.id);
+const owns = (event, user) => !!user && String(event.organizerId) === user.id;
 
 /** sales open < sales close <= event start. Checked on the merged values so PATCH cannot break it. */
 function assertDateOrder({ startsAt, salesOpenAt, salesCloseAt }) {
@@ -48,7 +47,7 @@ export const eventsService = {
 
   /**
    * Ownership check shared by every owner-only route. Non-owners get 404, not 403, so event ids
-   * cannot be probed to learn which ones exist (IDOR protection). Admin bypasses.
+   * cannot be probed to learn which ones exist (IDOR protection). No admin bypass.
    */
   async getOwnedEvent(id, user) {
     const event = mongoose.isValidObjectId(id) ? await Event.findById(id) : null;

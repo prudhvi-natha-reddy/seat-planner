@@ -90,6 +90,7 @@ Store money as integer paise (`priceCents`), never floats. Use timestamps on eve
 | `webhookEvents` | providerEventId, event, providerOrderId, providerPaymentId, providerRefundId, amountCents, outcome, processedAt | unique `providerEventId`. A summary only: the raw payload carries the buyer's contact and card details, which we do not keep. _(Changed and agreed 2026-11-21.)_ |
 | `outboxJobs` | type (`refund`, `email`, `reconcile`), payload, dedupeKey, status (`PENDING`, `DONE`, `FAILED`), attempts, nextAttemptAt, lastError | `{ status, nextAttemptAt }`; unique partial `dedupeKey`. Written in the same transaction as the decision it carries out |
 | `scanLogs`      | ticketId, staffId, result, scannedAt                                                                                    | `{ ticketId }`                                                                                                                                                            |
+| `auditLogs` | actorId, action, targetType, targetId, reason, details, at | `{ at }`, `{ targetType, targetId, at }`, `{ actorId, at }`, `{ action, at }`. Append-only through the app (updates and deletes throw); written in the same transaction as the admin action it records. _(Added, Phase 8.)_ |
 
 Item prices are copied into the order at hold time, so later price edits do not affect open orders. Totals are always computed on the server.
 

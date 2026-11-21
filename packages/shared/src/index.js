@@ -136,3 +136,24 @@ export const paymentVerifySchema = z.object({
   razorpay_payment_id: z.string().regex(/^pay_[A-Za-z0-9]{1,40}$/),
   razorpay_signature: z.string().regex(/^[a-f0-9]{64}$/i),
 });
+
+// ---- Admin (Phase 8) ----
+
+/** Every admin action that changes something. Each one writes exactly one audit record. */
+export const AUDIT_ACTIONS = [
+  "ROLE_CHANGED",
+  "APPLICATION_APPROVED",
+  "APPLICATION_REJECTED",
+  "HOLD_RELEASED",
+  "ORDER_REFUNDED",
+  "REFUND_RETRIED",
+];
+export const AUDIT_TARGETS = ["user", "application", "order"];
+export const MAX_REASON_LENGTH = 500;
+
+/** The written reason every admin action requires (stored in the audit log). */
+export const reasonSchema = z
+  .string()
+  .trim()
+  .min(3, "Give a reason (at least 3 characters)")
+  .max(MAX_REASON_LENGTH);

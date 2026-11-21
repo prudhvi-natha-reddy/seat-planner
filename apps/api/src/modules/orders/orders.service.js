@@ -17,10 +17,10 @@ export function priceItems(seats, sectionsById) {
 }
 
 export const ordersService = {
-  /** Owner-only read; 404 for anyone else so order ids cannot be enumerated. Admin bypasses. */
+  /** Owner-only; 404 for anyone else (admins too) so order ids cannot be enumerated. Support uses /admin. */
   async getOwnedOrder(id, user) {
     const order = mongoose.isValidObjectId(id) ? await Order.findById(id).lean() : null;
-    if (!order || (String(order.userId) !== user.id && user.role !== "admin")) {
+    if (!order || String(order.userId) !== user.id) {
       throw new AppError(404, "NOT_FOUND", "Order not found");
     }
     return order;

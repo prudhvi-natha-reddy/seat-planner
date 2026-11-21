@@ -12,7 +12,7 @@ export function RequireRole({ roles, children }) {
   if (isPending) return <Skeleton className="h-64" />;
   if (!me)
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
-  if (!roles.includes(me.role) && me.role !== "admin") {
+  if (!roles.includes(me.role)) {
     return (
       <Empty title="Not for this account">
         This page is for {roles.join(" and ")} accounts. You are logged in as a {me.role}.

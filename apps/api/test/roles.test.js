@@ -23,13 +23,13 @@ const get = (role) =>
     .set("Authorization", `Bearer ${tokenFor(role)}`);
 
 describe("requireRole", () => {
-  it("allows the listed role and admin", async () => {
+  it("allows the listed role", async () => {
     expect((await get("organizer")).status).toBe(200);
-    expect((await get("admin")).status).toBe(200);
   });
-  it("forbids other roles with 403", async () => {
+  it("forbids every other role with 403, admin included (no bypass)", async () => {
     expect((await get("buyer")).status).toBe(403);
     expect((await get("staff")).status).toBe(403);
+    expect((await get("admin")).status).toBe(403);
   });
   it("401 without a token, and for a token signed with the wrong secret", async () => {
     expect((await request(app).get("/organizer-only")).status).toBe(401);
