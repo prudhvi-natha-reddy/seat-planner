@@ -157,3 +157,26 @@ export const reasonSchema = z
   .trim()
   .min(3, "Give a reason (at least 3 characters)")
   .max(MAX_REASON_LENGTH);
+
+// ---- Gate (Phase 8) ----
+
+/** What a scan can say. Business outcomes, so all of them are HTTP 200. */
+export const SCAN_RESULTS = ["VALID", "ALREADY_USED", "INVALID", "WRONG_EVENT"];
+/** Why a scan was INVALID or WRONG_EVENT (null for VALID / ALREADY_USED). */
+export const SCAN_REASONS = [
+  "BAD_CODE", // not a ticket code, or the signature does not match (forged or edited)
+  "UNKNOWN_TICKET", // genuine signature, but no such ticket
+  "CANCELLED", // the ticket was refunded or cancelled
+  "OTHER_EVENT", // a real ticket, for a different event
+  "NOT_ASSIGNED", // the staff member is not on this event's staff list
+];
+/** The QR text is sent as-is: decoding, signature check and the decision all happen on the server. */
+export const scanSchema = z.object({
+  eventId: objectId,
+  payload: z.string().trim().min(1).max(200),
+});
+export const scanHistoryQuerySchema = z.object({
+  eventId: objectId.optional(),
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+  limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(20),
+});

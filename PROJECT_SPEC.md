@@ -89,7 +89,7 @@ Store money as integer paise (`priceCents`), never floats. Use timestamps on eve
 | `tickets`       | orderId, eventId, seatId, userId, status (`VALID`, `USED`, `CANCELLED`), isLive, usedAt                                 | **Unique partial index** `{ eventId, seatId }` with `partialFilterExpression: { isLive: true }`. Set `isLive: false` on cancel or refund                                  |
 | `webhookEvents` | providerEventId, event, providerOrderId, providerPaymentId, providerRefundId, amountCents, outcome, processedAt | unique `providerEventId`. A summary only: the raw payload carries the buyer's contact and card details, which we do not keep. _(Changed and agreed 2026-11-21.)_ |
 | `outboxJobs` | type (`refund`, `email`, `reconcile`), payload, dedupeKey, status (`PENDING`, `DONE`, `FAILED`), attempts, nextAttemptAt, lastError | `{ status, nextAttemptAt }`; unique partial `dedupeKey`. Written in the same transaction as the decision it carries out |
-| `scanLogs`      | ticketId, staffId, result, scannedAt                                                                                    | `{ ticketId }`                                                                                                                                                            |
+| `scanLogs` | eventId, staffId, ticketId (null for unreadable or forged codes), result, reason, scannedAt | `{ ticketId }`, `{ staffId, scannedAt }`, `{ eventId, scannedAt }`. Written in the same transaction as the scan decision. _(Changed, Phase 8.)_ |
 | `auditLogs` | actorId, action, targetType, targetId, reason, details, at | `{ at }`, `{ targetType, targetId, at }`, `{ actorId, at }`, `{ action, at }`. Append-only through the app (updates and deletes throw); written in the same transaction as the admin action it records. _(Added, Phase 8.)_ |
 
 Item prices are copied into the order at hold time, so later price edits do not affect open orders. Totals are always computed on the server.
@@ -140,7 +140,8 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
 | Booking   | `GET /orders/:id`                                                                | buyer (owner)     | Status (polled after payment)                                                                           |
 | Payments  | `POST /webhooks/razorpay`                                                        | provider          | Verify signature on the raw body, idempotent                                                            |
 | Tickets   | `GET /me/tickets`, `GET /tickets/:id/qr`                                         | buyer (owner)     | Own tickets only                                                                                        |
-| Gate      | `POST /scan`                                                                     | staff             | `{ payload }` → `VALID`, `ALREADY_USED`, `INVALID`, `WRONG_EVENT`                                       |
+| Gate      | `POST /scan`                                                                     | staff             | `{ eventId, payload }` → `VALID`, `ALREADY_USED`, `INVALID`, `WRONG_EVENT` (+ `reason`), all HTTP 200. Rate-limited per staff member _(Changed, Phase 8: `eventId` added)_ |
+| Gate      | `GET /me/scans?eventId=&page=&limit=`                                            | staff             | Own scan history, newest first _(Added, Phase 8)_ |
 | Ops       | `GET /healthz`, `GET /readyz`, `GET /metrics`                                    | internal          | Liveness, readiness (Mongo + Redis), Prometheus metrics                                                 |
 
 ### WebSocket (Socket.io)
@@ -162,7 +163,7 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
 - argon2 hashes; httpOnly, Secure, SameSite cookies; CSRF protection on state-changing routes; rotating refresh tokens.
 - Razorpay credentials only from environment variables; the API refuses to start without them, and refuses live keys outside `NODE_ENV=production`. Amounts always come from the server's order, never the browser. _(Live-key refusal added and agreed 2026-11-21.)_
 - Ownership and role checks on every route (no IDOR).
-- QR payload = ticket id + HMAC-SHA256 signature with a server secret. Scan = verify signature, then `findOneAndUpdate({ _id, status: 'VALID' }, { $set: { status: 'USED', usedAt: now } })`; null means already used. Log every scan.
+- QR payload = ticket id + HMAC-SHA256 signature with a server secret, validated only on the server (the scanner sends the raw text). Scan = check the staff assignment and the signature, then, in one transaction, a conditional update `{ _id, status: VALID } → USED` and the `scanLogs` row; simultaneous scans conflict and retry, so exactly one is `VALID`. Log every scan.
 - Redis sliding-window rate limits on login, holds and checkout, per user and per IP.
 - `helmet`, CORS allowlist, Zod on every input, no raw user input in queries (guard against NoSQL operator injection, for example strip keys starting with `$`).
 

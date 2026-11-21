@@ -56,6 +56,7 @@ const schema = z
     /** How long a buyer may take on Razorpay's checkout once it is opened (extends the hold once). */
     PAYMENT_WINDOW_SECONDS: z.coerce.number().int().min(60).max(1800).default(600),
     RATE_LIMIT_CHECKOUT_PER_USER: perMinute(10),
+    RATE_LIMIT_SCANS_PER_STAFF: perMinute(120),
 
     // ---- Tickets and email ----
     /** Signs QR payloads. Changing it invalidates every QR code already issued. */

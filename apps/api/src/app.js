@@ -13,6 +13,7 @@ import { razorpayFromEnv } from "./modules/payments/razorpay.js";
 import { createPaymentsService } from "./modules/payments/payments.service.js";
 import { createPaymentsRouter, createWebhookHandler } from "./modules/payments/payments.routes.js";
 import { createTicketsRouter } from "./modules/tickets/tickets.routes.js";
+import { createScanRouter } from "./modules/scan/scan.routes.js";
 import { createRateLimiter } from "./lib/rateLimiter.js";
 import { csrfProtection } from "./middleware/csrf.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
@@ -45,6 +46,7 @@ export function createApp({
     holdsPerUser: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_HOLDS_PER_USER }),
     holdsPerIp: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_HOLDS_PER_IP }),
     checkoutPerUser: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_CHECKOUT_PER_USER }),
+    scansPerStaff: createRateLimiter({ windowMs: minute, max: env.RATE_LIMIT_SCANS_PER_STAFF }),
   };
   app.use(helmet());
   app.use(cors({ origin: env.CORS_ORIGIN.split(","), credentials: true }));
@@ -82,6 +84,7 @@ export function createApp({
   api.use(createOrdersRouter({ env }));
   api.use(createPaymentsRouter({ env, payments, limiters }));
   api.use(createTicketsRouter({ env }));
+  api.use(createScanRouter({ env, limiters }));
   app.use("/api/v1", api);
 
   app.use(notFound);

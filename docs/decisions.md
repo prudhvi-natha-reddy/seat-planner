@@ -360,3 +360,27 @@ step implemented them.
   delete throw (`updateOne`, `findOneAndUpdate`, `deleteMany`, `doc.save()` on an existing row,
   `bulkWrite`, and so on, 13 paths tested), and no route updates or deletes audit rows. Direct
   database access could still change them; restricting that is a database-role concern (Phase 10).
+
+### Step 2: the gate (`POST /scan`, scan log, history)
+
+- **The server decides everything.** The scanner sends the raw QR text with the gate's `eventId`;
+  signature check, ticket lookup and the decision all happen in the API, so a modified scanner page
+  cannot admit anyone. Check order: staff assignment (`WRONG_EVENT` / `NOT_ASSIGNED`), signature
+  (`INVALID` / `BAD_CODE`), ticket exists (`UNKNOWN_TICKET`), same event (`WRONG_EVENT` /
+  `OTHER_EVENT`), cancelled (`INVALID` / `CANCELLED`), used (`ALREADY_USED`, with when), else `VALID`.
+  All are HTTP 200: they are answers for the gate, not request errors.
+- **Exactly one `VALID`, two ways.** The decision runs in a transaction whose decisive write is a
+  conditional update `{ _id, status: VALID } → USED`. Simultaneous scans write the same document,
+  so one commits and the others get a write conflict, re-run, and see `USED`; the condition alone
+  would also stop a second `USED`. Tested with 10 simultaneous scans from two staff members. Checked
+  by mutation: with the `USED` check and the condition both removed, all 10 came back `VALID`.
+- **Atomic with its log.** The `scanLogs` row is written in the same transaction, so a ticket is
+  never `USED` without the scan that used it. Tested: if the log insert fails, the ticket stays
+  `VALID` and a rescan works.
+- **What the gate sees.** `VALID` and `ALREADY_USED` show section, row and seat; no buyer name,
+  email or id. `WRONG_EVENT` and `INVALID` show nothing about the ticket. Unreadable or forged codes
+  are logged with no ticket id (only a genuinely signed id is ever stored).
+- **History and limits.** `GET /me/scans` lists a staff member's own scans, newest first, paginated
+  (bounded page size; one extra row tells whether there is a next page, without a count query).
+  `RATE_LIMIT_SCANS_PER_STAFF` (120/minute) bounds a runaway scanner; it is per instance until
+  Phase 10.
