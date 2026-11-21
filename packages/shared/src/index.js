@@ -180,3 +180,8 @@ export const scanHistoryQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(1000).default(1),
   limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(20),
 });
+
+// ---- Analytics (Phase 8) ----
+
+/** Sales are grouped into calendar days in this time zone (the platform sells in INR, to India). */
+export const ANALYTICS_TIMEZONE = "Asia/Kolkata";

@@ -384,3 +384,22 @@ step implemented them.
   (bounded page size; one extra row tells whether there is a next page, without a count query).
   `RATE_LIMIT_SCANS_PER_STAFF` (120/minute) bounds a runaway scanner; it is per instance until
   Phase 10.
+
+### Step 3: organizer analytics
+
+- **Only money that was captured and kept.** Every figure comes from orders in status `PAID`. A
+  `REFUNDED` order is excluded completely (its money went back), and a refunded duplicate payment
+  never becomes an order's payment, so it cannot appear either. Revenue uses the prices copied into
+  the order at hold time, so editing a tier's price later never rewrites past sales.
+- **Days are IST calendar days** (`ANALYTICS_TIMEZONE = Asia/Kolkata`), bucketed by MongoDB's
+  `$dateToString` with a time zone, from the payment's capture time. A sale at 00:01 IST counts on
+  that day, not the previous UTC day (tested).
+- **Occupancy counts seats, not money:** sold = live tickets, held = unexpired holds, available =
+  the rest, per section, joined to sections through the seat (`$lookup`).
+- **Computed in MongoDB** with aggregation pipelines over indexed fields (`{ eventId, status }` on
+  orders, the seat `_id`), bounded by the 5,000-seats-per-event cap. No cache: it is an organizer
+  page, not a hot path.
+- **Tested against the data**: a hand-checked scenario (refunded, expired and held orders, an old
+  price, a sale just after midnight IST) and a randomised one compared with an independent count;
+  the three views of the money (totals, by day, by section) always add up to the same total. Owner
+  only: other organizers get 404, other roles (admins included) 403.

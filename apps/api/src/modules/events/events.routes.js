@@ -12,6 +12,7 @@ import { authenticate, optionalAuthenticate } from "../../middleware/auth.js";
 import { requireRole } from "../../middleware/requireRole.js";
 import { eventsService } from "./events.service.js";
 import { getSeatSnapshot } from "../seats/seats.service.js";
+import { eventAnalytics } from "../analytics/analytics.service.js";
 
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
 
@@ -48,6 +49,15 @@ export function createEventsRouter({ env }) {
   );
 
   // ---- organizer (owner only) ----
+  router.get(
+    "/events/:id/analytics",
+    ...organizer,
+    wrap(async (req, res) => {
+      const event = await eventsService.getOwnedEvent(req.params.id, req.user);
+      res.json(await eventAnalytics(event));
+    }),
+  );
+
   router.get(
     "/me/events",
     ...organizer,
