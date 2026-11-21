@@ -228,3 +228,97 @@ render). The spec's bar is 1 s.
 - **Single instance.** Rooms live in one process. Phase 10 adds the Socket.io Redis adapter, so
   `io.to(room).emit()` reaches sockets on every instance; nothing else changes.
 - **Connections per IP are not limited** in the app (Phase 9 / reverse proxy).
+
+## Phase 7: payments and tickets (Razorpay)
+
+Verified end to end against Razorpay's real test mode (`pnpm e2e:purchase`): pay through Checkout
+(Netbanking, "Success" on the mock bank page), tickets issued, a second browser sees the seats turn
+sold, QR codes on My tickets, the tickets email written; a declined payment leaves the order payable.
+
+- **Razorpay is the only provider, and it is required.** No fake provider and no fallback. The API
+  refuses to start without `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET`, with
+  a message saying where to get them, and refuses `rzp_live_` keys unless `NODE_ENV=production` (a dev
+  machine must never be able to charge a real card). Scripts that only touch the database (seed,
+  create-user) need only `MONGO_URI`.
+- **No SDK.** Six endpoints over `fetch` (orders, payment, capture, order payments, refund, refunds),
+  with a timeout and one error type. `fetch` is injectable, which is how tests work: the real client
+  runs against a mock of Razorpay's HTTP API (`test/razorpayMock.js`, documented response shapes).
+  `pnpm razorpay:check` exercises the same client against the real test API.
+- **Who may mark an order PAID** (spec changed): only the server, after Razorpay vouched for the
+  payment, by either
+  - a webhook with a valid HMAC-SHA256 of the raw body (webhook secret), or
+  - the Checkout callback: its signature is an HMAC of `order_id|payment_id` with the key secret,
+    which the browser never sees, so it cannot be forged. The server also fetches the payment from
+    Razorpay (server to server) for its real status and amount.
+    The spec said "webhook only". That would make local development impossible without a public
+    tunnel, and the signed callback is just as trustworthy. An unsigned "it worked" is never enough.
+- **One idempotent `settle` per payment.** Callback, webhook, `order.paid` and the reconcile job all
+  end in the same transaction: read the order; if it is already settled by this payment, do nothing;
+  otherwise either issue tickets (delete the holds, insert tickets, order `PAID`, queue the email) or
+  decide a refund. Five copies of a webhook plus the callback, all at once, produce one set of
+  tickets: tested.
+- **Webhook dedupe inside the transaction** (spec changed). The `webhookEvents` row is written in the
+  same transaction as the payment's effects. If processing fails, the row rolls back too and
+  Razorpay's retry is applied; inserted "first" in its own write, a failure after it would make the
+  retry look like a duplicate and the payment would be lost. Only a summary is stored: the payload
+  carries the buyer's phone, email and card details.
+- **Raw body for webhooks.** The route is mounted before `express.json()` with `express.raw()`: the
+  signature covers the exact bytes, and re-serialised JSON would not match. Missing or bad
+  signature → 400; unknown orders and events we do not act on → 200 (acknowledged, recorded); a
+  database error → 500, so Razorpay retries.
+- **Payment window** (spec changed). Opening checkout moves the order to `PAYMENT_IN_PROGRESS` and
+  extends the hold once to `PAYMENT_WINDOW_SECONDS` (10 minutes). The sweeper expires it at that
+  deadline like any other. The spec's "skip orders in that status" would let an abandoned checkout
+  keep its seats forever. Opening checkout again returns the same Razorpay order and does not extend
+  again; a double click that creates two Razorpay orders saves only one (the other is never shown).
+  When the hold ends, the page closes Razorpay's window.
+- **Late payments** (after expiry or release) re-acquire the seats by inserting hold documents, the
+  same way a new hold does. That way the unique index decides, and a buyer who holds one of those
+  seats right now keeps it while the late payer is refunded. If a unique index refuses a seat
+  mid-transaction (a hold or a live ticket), the transaction aborts and a second one decides the
+  refund. The "hold layer missed a sale" case (the spec's "Redis loses data") is tested: the live
+  ticket index forces the refund.
+- **Transactional outbox for refunds and emails** (spec changed). A refund cannot be part of a MongoDB
+  transaction, and calling Razorpay right after commit is lost if the process dies in between. So the
+  transaction that decides it also writes an `outboxJobs` row, and a worker carries it out:
+  - claims are an atomic `findOneAndUpdate` with a 60 s lease, so a crashed worker's job comes back;
+  - failures retry with exponential backoff (about 5 hours), then `FAILED` (a failed refund shows on
+    the order for a human, Phase 8 admin);
+  - `dedupeKey` jobs (one refund per payment, one email per order) are upserts, not inserts: inside a
+    transaction a duplicate-key error would abort the caller's whole transaction;
+  - delivery is at least once, so refunds are checked first: the worker lists the payment's refunds
+    at Razorpay and reuses the one tagged with this job's id. An email may rarely arrive twice.
+- **Reconcile: the safety net for lost confirmations.** If the buyer closes the tab right after paying
+  and no webhook arrives (none configured yet, or failing), the money would sit at Razorpay with the
+  order merely expired. Opening checkout therefore queues a `reconcile` job for the end of the window
+  plus 15 minutes. It asks Razorpay for the order's payments and settles any captured one (tickets,
+  or a refund). It retries while a bank payment is still in progress, and costs nothing for orders
+  that settled normally.
+- **QR tickets.** Payload `<ticketId>.<base64url HMAC-SHA256>` with `TICKET_QR_SECRET`: the id is
+  readable, but it cannot be invented or edited. Served as SVG by `GET /tickets/:id/qr`, owner only
+  (404 for anyone else, even admins: a QR code is a credential) and `Cache-Control: no-store`. The QR
+  payload never appears in JSON. Phase 8's scanner verifies it and marks the ticket used atomically.
+- **Email.** The job holds only ids; the message is built from the database at send time. QR codes
+  are inline PNG attachments (`cid:`), so they show without loading anything remote. Organizer text
+  is HTML-escaped and the subject is forced onto one line (no header injection). In development,
+  `MAIL_TRANSPORT=file` writes real `.eml` files to `apps/api/tmp/mail`; `smtp` sends through
+  `SMTP_URL`.
+- **Frontend.** Razorpay's script loads only when the buyer presses Pay. Amount and order id come from
+  the server. The signed result goes to `POST /orders/:id/payment`. If that request is lost, the
+  webhook (or reconcile) settles the order and the page hears `order:updated` on the buyer's private
+  socket room. My tickets groups tickets per show, upcoming first.
+
+### Known gaps
+
+- **Webhooks need a public URL.** Locally, until a tunnel is set up, the verified callback and the
+  reconcile job cover everything; the webhook path is covered by tests with signed payloads.
+- **₹0 orders cannot be paid** (Razorpay's minimum is ₹1): checkout answers 422. Free tickets would
+  need their own no-payment path.
+- **Automatic capture is assumed** (Razorpay's default). With it off, payments are captured when
+  confirmed or reconciled, but a lone `payment.authorized` webhook is ignored.
+- **The outbox, reconcile and expiry run in-process** (one instance). They are already safe to run in
+  several processes (atomic claims, conditional updates); Phase 10 moves them to BullMQ.
+- **A Content-Security-Policy** for the web app must allow `checkout.razorpay.com` and
+  `api.razorpay.com` (frames) when one is added (Phase 9/10).
+- **The webhook route is not rate limited.** The signature check is cheap; per-IP limits come with
+  the reverse proxy (Phase 9/10).

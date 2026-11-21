@@ -39,10 +39,10 @@ Waitlist, drag-and-drop seat editor, refunds UI, ticket transfer, dynamic pricin
 | Cache, locks, pub/sub | Redis via `ioredis`                                                                                                                                     |
 | Background jobs       | BullMQ                                                                                                                                                  |
 | Realtime scaling      | `@socket.io/redis-adapter`                                                                                                                              |
-| Payments              | Razorpay test mode (hosted checkout + signed webhooks)                                                                                                  |
+| Payments              | Razorpay, the only provider: Orders API + hosted Checkout + signed webhooks. Test mode in development; the API refuses to start without credentials |
 | Tickets               | `qrcode` library, payload signed with HMAC-SHA256                                                                                                       |
 | Scanner               | `html5-qrcode`                                                                                                                                          |
-| Email                 | Nodemailer; Ethereal or Mailtrap in development                                                                                                         |
+| Email                 | Nodemailer; `.eml` files in development (`MAIL_TRANSPORT=file`), any SMTP (Ethereal, Mailtrap, a real provider) via `SMTP_URL` |
 | Auth                  | JWT access + rotating refresh tokens in httpOnly cookies, argon2 password hashing, roles: buyer, organizer, staff, admin                                |
 | Tests                 | Vitest, Supertest, `mongodb-memory-server` (`MongoMemoryReplSet`), a real Redis from Docker, Playwright, k6                                             |
 | Logging and metrics   | pino, `prom-client`, Sentry                                                                                                                             |
@@ -85,9 +85,10 @@ Store money as integer paise (`priceCents`), never floats. Use timestamps on eve
 | `events`        | organizerId, title, description, venue, startsAt, salesOpenAt, salesCloseAt, status (`draft`, `published`, `cancelled`) | `{ status, startsAt }`                                                                                                                                                    |
 | `sections`      | eventId, name, priceCents, color                                                                                        | `{ eventId }`                                                                                                                                                             |
 | `seats`         | eventId, sectionId, rowLabel, seatNumber, x, y                                                                          | unique `{ eventId, rowLabel, seatNumber }`; `{ eventId }`                                                                                                                 |
-| `orders`        | userId, eventId, items: [{ seatId, priceCents }], totalCents, status, holdExpiresAt, idempotencyKey, providerOrderId    | status: `PENDING`, `PAYMENT_IN_PROGRESS`, `PAID`, `EXPIRED`, `CANCELLED`, `REFUNDED`. Unique `{ userId, idempotencyKey }`; `{ eventId, status }`; `{ userId, createdAt }` |
+| `orders` | userId, eventId, items: [{ seatId, priceCents }], totalCents, status, holdExpiresAt, idempotencyKey, providerOrderId, payment { providerPaymentId, amountCents, method, capturedAt }, refund { reason, status, providerPaymentId, providerRefundId, amountCents, requestedAt, processedAt } | status: `PENDING`, `PAYMENT_IN_PROGRESS`, `PAID`, `EXPIRED`, `CANCELLED`, `REFUNDED`. Unique `{ userId, idempotencyKey }`; unique `providerOrderId`; `{ eventId, status }`; `{ userId, createdAt }`; `refund.providerPaymentId` |
 | `tickets`       | orderId, eventId, seatId, userId, status (`VALID`, `USED`, `CANCELLED`), isLive, usedAt                                 | **Unique partial index** `{ eventId, seatId }` with `partialFilterExpression: { isLive: true }`. Set `isLive: false` on cancel or refund                                  |
-| `webhookEvents` | providerEventId, payload, processedAt                                                                                   | unique `providerEventId`                                                                                                                                                  |
+| `webhookEvents` | providerEventId, event, providerOrderId, providerPaymentId, providerRefundId, amountCents, outcome, processedAt | unique `providerEventId`. A summary only: the raw payload carries the buyer's contact and card details, which we do not keep |
+| `outboxJobs` | type (`refund`, `email`, `reconcile`), payload, dedupeKey, status (`PENDING`, `DONE`, `FAILED`), attempts, nextAttemptAt, lastError | `{ status, nextAttemptAt }`; unique partial `dedupeKey`. Written in the same transaction as the decision it carries out |
 | `scanLogs`      | ticketId, staffId, result, scannedAt                                                                                    | `{ ticketId }`                                                                                                                                                            |
 
 Item prices are copied into the order at hold time, so later price edits do not affect open orders. Totals are always computed on the server.
@@ -105,13 +106,15 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
 
 ### Rules for the hard cases
 
-- **Checkout opened near expiry:** set the order to `PAYMENT_IN_PROGRESS`, extend the hold keys once by the payment window (for example 10 minutes), and make the expiry job skip orders in that status.
-- **Payment succeeds after the order expired:** try to re-acquire the seats with the Lua script and issue tickets. If they are taken, refund through the Razorpay test API and mark the order `REFUNDED`. Show the buyer why.
-- **Webhook delivered twice or concurrently:** insert into `webhookEvents` first. A duplicate-key error (code 11000) means it was already handled: return 200 and stop.
+- **Checkout opened near expiry:** set the order to `PAYMENT_IN_PROGRESS` and extend the hold once, to the end of the payment window (`PAYMENT_WINDOW_SECONDS`, 10 minutes). The expiry job treats that deadline like any other. _(Changed 2026-11-21: skipping such orders forever would let an abandoned checkout keep its seats indefinitely.)_
+- **Payment succeeds after the order expired (or was released):** re-acquire the seats the way a new hold would (hold documents, so the unique index arbitrates; Lua script once Redis lands) and issue tickets. If any is taken, refund through the Razorpay API and mark the order `REFUNDED` with the reason. Show the buyer why.
+- **Webhook delivered twice or concurrently:** insert into `webhookEvents` inside the same transaction that applies the payment. A duplicate-key error (code 11000) means it was already handled: return 200 and stop. _(Changed 2026-11-21: in the same transaction, so a delivery whose processing failed leaves no record and Razorpay's retry is applied.)_
 - **Client retries a hold request:** the `Idempotency-Key` header returns the original order.
 - **Redis loses data mid-sale:** two buyers may both pay; the unique index rejects the second ticket transaction and the refund path runs. This must be covered by a test.
 - **One active hold per user per event**, maximum 6 seats per order.
-- Only a **verified webhook** marks an order `PAID`, never the browser's success callback.
+- Only a **server-verified payment** marks an order `PAID`: a webhook with a valid HMAC signature, or the Checkout callback's signature (HMAC of `order_id|payment_id` with the key secret) verified on the server **and** the payment fetched back from Razorpay as captured. Never an unsigned "success" from the browser. Both paths are idempotent: one set of tickets per payment. _(Changed 2026-11-21: verified callbacks count too, so local development works without a webhook tunnel.)_
+- **Confirmation lost** (tab closed after paying, and no webhook): opening checkout queues a reconcile job for after the payment window. It asks Razorpay for the order's payments and settles any captured one exactly as a webhook would.
+- **Refunds and emails** go through a **transactional outbox**: the job is written in the same transaction as the decision, a worker retries it with backoff, and a refund is checked against Razorpay before being created, so it never happens twice.
 
 ## API (`/api/v1`, Zod-validated, errors as `{ error: { code, message } }`)
 
@@ -127,7 +130,8 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
 | Organizer | `GET /events/:id/analytics`                                                      | organizer (owner) | Sales by day, occupancy, revenue per section                                                            |
 | Booking   | `POST /events/:id/holds`                                                         | buyer             | `{ seatIds }` + `Idempotency-Key`. 201 with order and `holdExpiresAt`, or 409 with conflicting seat ids |
 | Booking   | `DELETE /orders/:id/hold`                                                        | buyer (owner)     | Release                                                                                                 |
-| Booking   | `POST /orders/:id/checkout`                                                      | buyer (owner)     | Create Razorpay order, return checkout payload                                                          |
+| Booking   | `POST /orders/:id/checkout`                                                      | buyer (owner)     | Create Razorpay order, extend the hold once, return checkout payload                                    |
+| Booking   | `POST /orders/:id/payment`                                                       | buyer (owner)     | Checkout callback: verify signature, fetch payment from Razorpay, issue tickets (or refund)             |
 | Booking   | `GET /orders/:id`                                                                | buyer (owner)     | Status (polled after payment)                                                                           |
 | Payments  | `POST /webhooks/razorpay`                                                        | provider          | Verify signature on the raw body, idempotent                                                            |
 | Tickets   | `GET /me/tickets`, `GET /tickets/:id/qr`                                         | buyer (owner)     | Own tickets only                                                                                        |
@@ -139,7 +143,8 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
 - Client → server: `event:join`, `event:leave` with `{ eventId }`. One room per event.
 - Server → room: `seats:update` with `{ eventId, changes: [{ seatId, status }] }`, batched every 50–100 ms.
 - Server → owner only: `hold:expired` with `{ orderId }`.
-- Other users only ever see "held", never who holds a seat. Clients refetch the seat snapshot after every reconnect.
+- Other users only ever see "held", never who holds a seat.
+- Resync: the `event:join` acknowledgement carries the current held/sold seats, read after the socket joined the room, so nothing falls between subscribing and reading. Clients rejoin on every reconnect, so this is also the reconnect resync (a small status list, not the full seat layout).
 
 ## Frontend
 
@@ -150,6 +155,7 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
 ## Security
 
 - argon2 hashes; httpOnly, Secure, SameSite cookies; CSRF protection on state-changing routes; rotating refresh tokens.
+- Razorpay credentials only from environment variables; the API refuses to start without them, and refuses live keys outside `NODE_ENV=production`. Amounts always come from the server's order, never the browser.
 - Ownership and role checks on every route (no IDOR).
 - QR payload = ticket id + HMAC-SHA256 signature with a server secret. Scan = verify signature, then `findOneAndUpdate({ _id, status: 'VALID' }, { $set: { status: 'USED', usedAt: now } })`; null means already used. Log every scan.
 - Redis sliding-window rate limits on login, holds and checkout, per user and per IP.
@@ -166,6 +172,7 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
   - Redis flushed mid-flow → second ticket rejected by the unique index.
   - Double scan → `VALID` then `ALREADY_USED`.
   - User A cannot read user B's order or tickets.
+- **Payments:** the Razorpay client runs against a mock of Razorpay's HTTP API in tests (no fake provider in the app). `pnpm razorpay:check` and `pnpm e2e:purchase` use the real test-mode API.
 - **E2E (Playwright):** two browser contexts race for one seat; full purchase with test payment.
 - **Load (k6):** 5,000 virtual users holding random seats among 2,000 on one event (assert zero double holds and zero double tickets); flash-sale ramp recording p50/p95/p99 latency and error rate; WebSocket fan-out latency. Also run the naive Phase 3 version (git tag `naive-booking`) with the same script for a before/after comparison. Save results with machine details in `docs/load-test-results.md`. Never invent numbers.
 
@@ -199,6 +206,7 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
 5. **Organizer UI + event staff:** My events, create/edit event, sections, seat-map generator, publish. Organizers assign and remove staff for **their own** events (`eventStaff` assignments); staff see only their assigned events. _Done when:_ an organizer can build and publish an event and assign staff to it entirely from the UI.
 6. **Real time (single instance):** Socket.io rooms, batched broadcasts, reconnect resync, private `hold:expired`. _Done when:_ two browsers see each other's holds in under a second.
 7. **Payments and tickets:** Razorpay test checkout, webhook signature + idempotency, PAID transaction, expiry-vs-payment rules with refunds, HMAC QR tickets, email, My tickets. _Done when:_ duplicate webhooks create one set of tickets and late payments re-acquire or refund.
+   > **Agreed 2026-11-21:** Razorpay is mandatory and the only payment provider (no fake provider, no fallback); test mode for development; missing credentials fail at startup.
 8. **Gate, analytics, anti-fraud, admin:** scanner page + scan log (staff can scan only events they are assigned to; other events give `WRONG_EVENT`), organizer analytics, purchase caps. Admin page: approve "apply to organize" requests, manage roles (only admins grant admin), support actions on any order (view, cancel/refund, release a stuck hold). Admins no longer buy tickets (support powers instead of the blanket bypass). Every role change and support action is written to an `auditLogs` collection. _Done when:_ double scan gives `ALREADY_USED`, an unassigned staff member gets `WRONG_EVENT`, analytics totals match the data, and every admin action appears in the audit log.
 9. **Hardening pass:** security, performance and memory review (indexes, `.lean()`, projections, bounded inputs, no leaked timers/listeners/sockets on shutdown, graceful shutdown). _Done when:_ review findings are fixed and covered by tests.
 10. **Redis, Docker and ship:** Redis Lua hold fast path in front of the Mongo guarantee, BullMQ expiry, `@socket.io/redis-adapter`, shared Redis rate limits, `sold` set, two api instances, Docker Compose verified, CI green, k6 tests (including the `naive-booking` comparison), metrics, Sentry, production deploy with HTTPS, full README. _Done when:_ the public URL works, two api instances share holds/rate limits/sockets, and a stranger can run the project from the README.
