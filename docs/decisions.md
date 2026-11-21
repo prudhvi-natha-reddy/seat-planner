@@ -781,3 +781,28 @@ Findings PF-1 to PF-7 (severity, measurements, remediation, tests) are in `docs/
 - **The 1,000-connection test** is in step 4 (memory and shutdown), with the shutdown tests.
 - **Tests added:** `queryPlans.test.js` (5). 19 fixes mutation-checked (each undone in turn; the
   test failed every time).
+
+### Step 4: memory and shutdown
+
+Findings MS-1 to MS-5 are in `docs/security-review.md`.
+
+- **One start-up and shutdown:** `src/lifecycle.js` `startApi({ env, razorpay?, mailer? })`. Both
+  `server.js` and `dev-memory.js` start through it (dev now also connects Redis when `REDIS_URL` is
+  set, like production). `stop()` is idempotent, runs every step even if one fails, and returns the
+  failures; the order (workers, then Socket.io and HTTP, then the database, mailer and Redis) means
+  no in-flight request loses its database.
+- **No readiness flag during the drain:** `server.close()` refuses new connections at once and
+  closes idle keep-alive ones, so a proxy fails over to another instance immediately; a "draining"
+  `/readyz` would only matter with a delay before closing, which nothing needs yet. Phase 10's Caddy
+  retries another upstream on a refused connection.
+- **Request timers:** Razorpay calls use an `AbortController` timer cleared when the answer is in,
+  not `AbortSignal.timeout()`, which lives for the full 10 s.
+- **Per-connection state** is released on disconnect, including the join budget (`forget`).
+- **Login limiter keys** are a hash of the email (same budget, half the memory at the cap).
+- **Tests:** `lifecycle.test.js` (3) and `liveScale.test.js` (1,000 connections). Timer leaks are
+  found with `async_hooks` (every `Timeout` whose creation stack passes through `src/` must be gone
+  after `stop()`); TCP servers and sockets with `process.getActiveResourcesInfo()`; heap with forced
+  garbage collection. 14 cleanups mutation-checked; the first run missed "a second stop() starts a
+  second shutdown", so the test now calls `stop()` again during the drain and requires the same
+  promise.
+- **Open:** MS-5 (retention of finished outbox jobs and webhook records) waits for your decision.

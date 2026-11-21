@@ -213,6 +213,9 @@ export function attachRealtime(httpServer, { env, bus = seatEvents }) {
       if (requested && payload?.eventId === requested) stopWatching();
     });
     // Rooms are left automatically on disconnect, and Socket.io deletes a room when it empties.
+    // The join budget is keyed by this socket's id, which no socket will ever have again: drop it now
+    // instead of keeping it until the limiter's next prune (up to two minutes of churned sockets).
+    socket.once("disconnect", () => joinLimiter.forget(socket.id));
   });
 
   const batcher = createSeatBatcher({
@@ -245,6 +248,19 @@ export function attachRealtime(httpServer, { env, bus = seatEvents }) {
     flush: () => batcher.flushNow(),
     /** Test hook: open connections per IP. */
     connectionsPerIp: () => new Map(perIp),
+    /**
+     * Test hook: everything this layer keeps per connection, so a test can check it all returns to
+     * zero once clients leave.
+     */
+    stateSizes: () => ({
+      engineClients: io.engine.clientsCount,
+      sockets: io.of("/").sockets.size,
+      rooms: io.of("/").adapter.rooms.size,
+      ipEntries: perIp.size,
+      handshakesInFlight: inFlight.size,
+      joinBudgets: joinLimiter.size(),
+      pendingBatches: batcher.size(),
+    }),
     /**
      * Stops listening to the bus, drops pending batches, disconnects every socket, then closes the
      * HTTP server (waiting for in-flight requests). Open WebSockets would otherwise keep

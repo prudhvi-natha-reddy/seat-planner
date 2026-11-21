@@ -393,3 +393,109 @@ growth).
   assigned events, one order's webhooks and outbox jobs, and the support search by a Razorpay order
   or payment id (one order, plus any duplicate-payment refunds linked to it). Each set is small by
   construction; `queryPlans.test.js` allows exactly these and no others.
+
+## Step 4: memory and shutdown review
+
+**Method.** Everything the API keeps in memory or keeps running was listed and checked: module and
+closure state (`Map`s, `Set`s, arrays), timers, event listeners, sockets and servers, the database
+and mail connections, in the API and the web client. Two tests then prove the result end to end,
+and each cleanup was removed in turn to check a test fails without it (14 mutations, all caught after
+one test was strengthened).
+
+| ID   | Severity | Area                                             | Status                     |
+| ---- | -------- | ------------------------------------------------ | -------------------------- |
+| MS-1 | Medium   | Shutdown sequence (`server.js`, `dev-memory.js`) | Fixed                      |
+| MS-2 | Low      | Razorpay client: request timers                  | Fixed                      |
+| MS-3 | Low      | Live updates: join budget per socket             | Fixed                      |
+| MS-4 | Low      | Login limiter: memory under a flood              | Fixed                      |
+| MS-5 | Low      | Stored records with no retention period          | Unresolved (your decision) |
+
+**Reviewed, no finding:**
+
+- **Background work** (`intervalTask.js`): one unref'd interval per worker, runs never overlap,
+  `stop()` clears the interval and waits for the run in hand.
+- **Seat batcher:** no interval; one unref'd timeout armed by the first change and cleared by the
+  flush; the buffer is emptied on every flush and dropped on close.
+- **Per-connection state** (`realtime.js`): per-IP counts and in-flight handshake entries are
+  deleted when they reach zero; rooms are deleted by Socket.io when empty; per-socket closures go
+  with the socket. Proved at 1,000 connections (below).
+- **Rate limiters:** at most 100,000 keys each, stale keys pruned on the request path, no timers.
+- **Web client:** every socket and DOM listener and the countdown interval are removed on unmount;
+  the seat journal holds entries only while a seats request is in flight; one socket per tab, closed
+  5 s after the last live page.
+- **HTTP server:** Node 22 defaults (60 s header and 300 s request timeouts, idle keep-alive
+  connections closed by `server.close()`).
+
+**The two tests:**
+
+- `test/lifecycle.test.js` starts the real process start-up (`lifecycle.js`, as `server.js` does)
+  and calls `stop()` while an HTTP checkout and an outbox reconcile job are both waiting on
+  Razorpay. Both finish (the checkout answers 200, the job is `DONE`); all three Socket.io clients
+  are disconnected; new connections are refused; the database is disconnected; the bus has its
+  original listeners; no timer created by `src/` is still alive (tracked with `async_hooks`); no
+  TCP server or socket is left over; a second `stop()` during the drain joins the first. Also: a
+  failing step does not skip the later ones; a refused production start-up releases the database.
+- `test/liveScale.test.js` opens 1,000 simultaneous connections (100 of them signed in: 10 users x
+  10 sessions), all joined to one event. One hold reaches all 1,000; a revocation closes exactly that
+  user's 10; when everyone leaves, every per-connection structure on the server is empty
+  (engine clients, sockets, rooms, per-IP entries, handshakes in flight, join budgets, pending
+  batches), and the heap returns to within 25% of its starting point. Measured over four runs (this
+  machine; clients and server in one process, so the heap counts both): connected in 1.5-1.6 s,
+  fan-out to all 1,000 in 210-230 ms, about 28-29 KB per connection, 2.0-3.4 MB of 27-28 MB still
+  held after all left (garbage-collected twice before each reading).
+
+Both release every client, server and database connection in `afterEach`, also when an assertion
+fails (agreed clarification 7).
+
+## MS-1: graceful shutdown was untested, and one failure ended it half-way
+
+- **Severity:** Medium. **Area:** `server.js`, `scripts/dev-memory.js`.
+- **Evidence:** the start-up and shutdown sequence was top-level code, copied in two entry points,
+  and no test ran it. Each shutdown step was awaited in a row inside a signal handler, so if one
+  threw (a mail pool already closed, a database error), the rejection was unhandled: Node ended the
+  process at once and the later steps (database, mailer, Redis) never ran. A second `stop()` would
+  also have run every step again, concurrently with the first.
+- **Remediation:** `src/lifecycle.js` `startApi()` is the one start-up and shutdown, used by both
+  entry points. `stop()` runs each step in order whatever happens to the others, logs and returns
+  the failures (`server.js` exits 1 if there were any), and returns the same promise to every
+  caller. Order: workers finish the job in hand, then Socket.io and HTTP (in-flight requests
+  finish), then the database, mailer and Redis.
+- **Regression tests:** `lifecycle.test.js` (all three tests).
+- **Not tested here:** the signal handlers themselves (`SIGTERM` cannot be delivered to a child
+  process on Windows). They only call `stop()` and exit; Phase 10's Linux CI can send a real SIGTERM
+  to the container.
+
+## MS-2: every Razorpay call left a 10-second timer behind
+
+- **Severity:** Low. **Area:** `modules/payments/razorpay.js`.
+- **Evidence:** `AbortSignal.timeout(10 s)` keeps its timer until it fires, even when Razorpay answered
+  in 200 ms, so every call, and the shutdown, carried a live timer for 10 s.
+- **Remediation:** an `AbortController` with its own timer, cleared once the answer (body included)
+  is in. Timeouts still end the call (tested in `razorpay.test.js`).
+- **Regression test:** `lifecycle.test.js` (no timer created by `src/` survives `stop()`).
+
+## MS-3: a disconnected socket's join budget stayed in memory
+
+- **Severity:** Low. **Area:** `realtime.js`.
+- **Evidence:** the per-socket join limiter is keyed by the socket id, which never comes back, but the
+  key stayed until the limiter's next prune (up to two minutes of churn).
+- **Remediation:** `forget(socket.id)` on disconnect (new `rateLimiter.forget`).
+- **Regression test:** `liveScale.test.js` (join budgets back to 0).
+
+## MS-4: the login limiter could hold 43 MB under a flood of made-up addresses
+
+- **Severity:** Low (bounded). **Area:** `auth.routes.js`.
+- **Evidence:** keyed by the email itself; filled to its 100,000-key cap with 254-character
+  addresses it held 42.9 MB (measured).
+- **Remediation:** keyed by a 22-character hash of the address: the same budget per account, 22.3 MB
+  at the cap (measured).
+- **Regression test:** `rateLimit.test.js` and `auth.test.js` (the per-email limit still applies).
+
+## MS-5 (unresolved, needs your decision): records with no retention period
+
+- **Severity:** Low (disk, not memory). Refresh tokens and holds expire through TTL indexes. Finished
+  outbox jobs (about three per order), webhook-event records (several per payment) and scan logs
+  are kept forever; the audit log is append-only by design and stays.
+- **Proposal, not built:** TTL indexes deleting `DONE` outbox jobs and webhook-event records 90 days
+  after they finish, keeping `FAILED` jobs until a person deals with them. This changes what support
+  can see about old orders, so it is yours to decide.

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { Router } from "express";
 import { registerSchema, loginSchema } from "@ticketing/shared";
 import { validate } from "../../middleware/validate.js";
@@ -14,7 +15,12 @@ export function createAuthRouter({ env, authService, limiters }) {
   const perIp = rateLimit(limiters.authPerIp, (req) => req.ip);
   // Per-account budget slows guessing one victim's password from many IPs. Trade-off: someone can
   // burn a victim's budget and delay their login for up to a minute (documented in decisions.md).
-  const perEmail = rateLimit(limiters.loginPerEmail, (req) => req.body.email);
+  // Keyed by a 16-byte hash, not the address: the same budget per account, but every key is 22
+  // characters: a flood of made-up 254-character addresses fills the limiter's 100,000 keys with
+  // 22 MB instead of 43 MB (measured; docs/security-review.md MS-4).
+  const emailKey = (email) =>
+    crypto.createHash("sha256").update(email).digest("base64url").slice(0, 22);
+  const perEmail = rateLimit(limiters.loginPerEmail, (req) => emailKey(req.body.email));
   // Each refresh is a database write. Its own budget, so busy tabs cannot use up the login budget.
   const refreshPerIp = rateLimit(limiters.refreshPerIp, (req) => req.ip);
   /** The caller's verified access token, or null (invalid or expired: logout relies on the cookie). */

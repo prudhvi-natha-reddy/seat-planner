@@ -39,22 +39,34 @@ export function createRazorpay({
   const authorization = `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`;
 
   async function call(method, path, body) {
+    // Our own timer, cleared as soon as the answer (body included) is in. AbortSignal.timeout()
+    // would keep a timer alive for the full timeoutMs after every call, answered or not.
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(new DOMException(`no answer in ${timeoutMs} ms`, "TimeoutError")),
+      timeoutMs,
+    );
     let res;
+    let json;
     try {
-      res = await fetch(`${baseUrl}${path}`, {
-        method,
-        headers: {
-          Authorization: authorization,
-          Accept: "application/json",
-          ...(body ? { "Content-Type": "application/json" } : {}),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-    } catch (err) {
-      throw new RazorpayError(0, "NETWORK_ERROR", err.message);
+      try {
+        res = await fetch(`${baseUrl}${path}`, {
+          method,
+          headers: {
+            Authorization: authorization,
+            Accept: "application/json",
+            ...(body ? { "Content-Type": "application/json" } : {}),
+          },
+          body: body ? JSON.stringify(body) : undefined,
+          signal: controller.signal,
+        });
+      } catch (err) {
+        throw new RazorpayError(0, "NETWORK_ERROR", err.message);
+      }
+      json = await res.json().catch(() => null);
+    } finally {
+      clearTimeout(timer);
     }
-    const json = await res.json().catch(() => null);
     if (!res.ok) {
       throw new RazorpayError(
         res.status,

@@ -74,6 +74,10 @@ export function createRateLimiter({ windowMs, max, maxKeys = 100_000, now = Date
       b.curr += 1;
       return { allowed: true, retryAfterMs: 0 };
     },
+    /** Drops a key that can never be seen again (a disconnected socket's id). */
+    forget(key) {
+      buckets.delete(key);
+    },
     /** Number of tracked keys (for tests and metrics). */
     size: () => buckets.size,
   };
