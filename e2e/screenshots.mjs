@@ -1,7 +1,7 @@
 // Visual check of every page on a phone and a laptop, driven like a real user.
 // Usage (API + web running):  node e2e/screenshots.mjs   -> e2e/screenshots/*.png
 // Fails on console errors and on horizontal overflow (the classic mobile layout bug).
-// Flows: buyer (register, pick, hold, release), organizer (build + publish an event), staff.
+// Flows: buyer (register, pick, hold, release, my tickets), organizer (build + publish an event), staff.
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
@@ -105,6 +105,11 @@ async function buyerFlow(device) {
   await page.getByRole("button", { name: /release seats/i }).click();
   await page.getByRole("heading", { name: /seats released/i }).waitFor();
   await shot("6-released", true);
+
+  // A new buyer has no tickets yet (a paid purchase is covered by e2e/purchase.mjs).
+  await page.goto(`${BASE}/tickets`);
+  await page.getByRole("heading", { name: /no tickets yet/i }).waitFor();
+  await shot("6b-my-tickets-empty");
 
   await page.goto(`${BASE}/no-such-page`);
   await page.getByRole("heading", { name: /seat 404/i }).waitFor();

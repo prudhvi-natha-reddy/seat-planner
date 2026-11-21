@@ -3,6 +3,7 @@ import { get, post, del, ApiError, hasSession } from "./client.js";
 import { reconnectSocket } from "./socket.js";
 import { clockOffset, remainingMs } from "../lib/clock.js";
 import { createSeatJournal, toSeatState } from "../lib/liveSeats.js";
+import { isActive } from "../lib/orderStatus.js";
 
 export const keys = {
   me: ["me"],
@@ -10,6 +11,7 @@ export const keys = {
   event: (id) => ["event", id],
   seats: (id) => ["seats", id],
   order: (id) => ["order", id],
+  myTickets: ["myTickets"],
 };
 
 export function useMe() {
@@ -73,10 +75,10 @@ async function fetchOrderWithClock(id) {
   return { ...data, clockOffsetMs: clockOffset(data.serverNow, sentAt, Date.now()) };
 }
 
-/** While a PENDING order's time is up but the server has not marked it EXPIRED yet, poll every 2 s. */
+/** While an active order's time is up but the server has not marked it EXPIRED yet, poll every 2 s. */
 const pollWhileExpiring = (query) => {
   const d = query.state.data;
-  return d?.order.status === "PENDING" && remainingMs(d.order.holdExpiresAt, d.clockOffsetMs) === 0
+  return d && isActive(d.order.status) && remainingMs(d.order.holdExpiresAt, d.clockOffsetMs) === 0
     ? 2000
     : false;
 };
@@ -108,3 +110,6 @@ export function useReleaseHold(orderId, eventId) {
     },
   });
 }
+
+export const useMyTickets = () =>
+  useQuery({ queryKey: keys.myTickets, queryFn: async () => (await get("/me/tickets")).tickets });

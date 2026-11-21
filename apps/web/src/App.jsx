@@ -5,6 +5,7 @@ import { EventList } from "./pages/EventList.jsx";
 import { EventDetail } from "./pages/EventDetail.jsx";
 import { AuthPage } from "./pages/Auth.jsx";
 import { OrderPage } from "./pages/OrderPage.jsx";
+import { MyTickets } from "./pages/MyTickets.jsx";
 import { NotFound } from "./pages/NotFound.jsx";
 import { OrganizerHome } from "./pages/organizer/OrganizerHome.jsx";
 import { EventEditor } from "./pages/organizer/EventEditor.jsx";
@@ -19,6 +20,14 @@ export default function App() {
         <Route index element={<EventList />} />
         <Route path="events/:id" element={<EventDetail />} />
         <Route path="orders/:id" element={<OrderPage />} />
+        <Route
+          path="tickets"
+          element={
+            <RequireRole roles={["buyer"]}>
+              <MyTickets />
+            </RequireRole>
+          }
+        />
         <Route path="login" element={<AuthPage mode="login" />} />
         <Route path="register" element={<AuthPage mode="register" />} />
         <Route path="organizer" element={organizerOnly(<OrganizerHome />)} />

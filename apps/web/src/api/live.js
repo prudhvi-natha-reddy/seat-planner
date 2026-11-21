@@ -58,21 +58,26 @@ export function useLiveSeats(eventId) {
 }
 
 /**
- * While an order is on hold, listen for the server's private "your hold expired" message and refetch
- * the order at once. The order page also polls near the deadline, as a fallback for when the socket
- * is down.
+ * While an order is active, listen for the server's private messages about it and refetch it at once:
+ * "hold:expired" (time ran out) and "order:updated" (paid or refunded, possibly by a webhook while
+ * this page waited). The order page also polls near the deadline, as a fallback when the socket is
+ * down.
  */
-export function useHoldExpired(orderId, enabled) {
+export function useOrderUpdates(orderId, enabled) {
   const qc = useQueryClient();
   useEffect(() => {
     if (!enabled || !orderId) return undefined;
     const socket = acquireSocket();
-    const onExpired = (msg) => {
-      if (msg.orderId === orderId) qc.invalidateQueries({ queryKey: keys.order(orderId) });
+    const refetch = (msg) => {
+      if (msg.orderId !== orderId) return;
+      qc.invalidateQueries({ queryKey: keys.order(orderId) });
+      qc.invalidateQueries({ queryKey: keys.myTickets });
     };
-    socket.on("hold:expired", onExpired);
+    socket.on("hold:expired", refetch);
+    socket.on("order:updated", refetch);
     return () => {
-      socket.off("hold:expired", onExpired);
+      socket.off("hold:expired", refetch);
+      socket.off("order:updated", refetch);
       releaseSocket();
     };
   }, [orderId, enabled, qc]);

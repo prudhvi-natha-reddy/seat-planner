@@ -11,6 +11,11 @@ function NavItems({ me, onLogout, loggingOut, vertical }) {
       <NavLink to="/" end className={linkClass}>
         Shows
       </NavLink>
+      {me?.role === "buyer" && (
+        <NavLink to="/tickets" className={linkClass}>
+          My tickets
+        </NavLink>
+      )}
       {me?.role === "organizer" && (
         <NavLink to="/organizer" className={linkClass}>
           My events
