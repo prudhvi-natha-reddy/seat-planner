@@ -25,7 +25,7 @@ A real-time ticketing platform. Organizers publish events with seat maps. Buyers
 
 ### Stretch (only after the MVP is deployed)
 
-Waitlist, drag-and-drop seat editor, refunds UI, ticket transfer, dynamic pricing, Cloudflare Turnstile on the hold button.
+Waitlist, drag-and-drop seat editor, refunds UI, ticket transfer, dynamic pricing, Cloudflare Turnstile on the hold button, Google sign-in (planned future enhancement, postponed from Phase 9 on 2026-11-21: Google and email/password sign-up and login, secure explicit linking to existing accounts, roles preserved, new Google accounts are buyers; the Phase 9 draft design is kept in `docs/decisions.md`).
 
 ## Tech stack
 
@@ -260,7 +260,7 @@ A seat is protected by three layers. Each one covers a failure of the layer befo
 9. **Hardening pass:** security, performance and memory review (indexes, `.lean()`, projections, bounded inputs, no leaked timers/listeners/sockets on shutdown, graceful shutdown). _Done when:_ review findings are fixed and covered by tests.
    > **Agreed requirements for Phase 9 (2026-11-21), to be planned before any code:**
    >
-   > - **Two ways to sign up and log in: Google, and email + password.** Google sign-up and login; email/password sign-up and login as today; secure linking of a Google account to an existing account; existing roles and permissions preserved (a linked admin stays an admin); every new Google registration is a buyer; existing authentication keeps working with no regressions.
+   > - **Authentication stays email + password** (sign-up and login unchanged; same JWT + rotating refresh-token architecture). _Google sign-in was agreed on 2026-11-21 and postponed the same day: it is a planned future enhancement (see Stretch), not a Phase 9 requirement. No OAuth code, account linking or user-model changes in Phase 9._
    > - **Demo accounts never in production.** The demo accounts and their published password (`*@demo.test`, `demo-password-123`) cannot be seeded into, or used to log in to, a production deployment.
    >
    > Note: the Deployment section's "seed one public demo event so a recruiter can try the app" must then be met without demo logins; the Phase 9 plan proposes how.

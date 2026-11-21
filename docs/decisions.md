@@ -601,12 +601,18 @@ clarifications recorded under each one.
 
 ## Phase 9: agreed requirements (2026-11-21, before planning)
 
-- **Google and email/password, both for sign-up and login.** Requirements as agreed: Google sign-up
-  and login; email/password sign-up and login; secure linking of a Google account to an existing
-  account; existing roles and permissions preserved; every new Google registration is a buyer;
-  existing authentication keeps working with no regressions. The implementation plan (Google Cloud
-  Console setup, configuration, security checks, tests) is part of the Phase 9 plan, which needs
-  approval before any code.
+- **Authentication stays email + password.** Google sign-in (sign-up and login, secure linking,
+  roles preserved, new Google accounts as buyers) was agreed on 2026-11-21 and **postponed the same
+  day**: it is a planned future enhancement, not a Phase 9 requirement. Phase 9 makes no OAuth
+  changes, no account linking and no user-model changes; the existing email/password sign-up and
+  login and the JWT + rotating refresh-token architecture stay as they are.
+- **Google sign-in draft, kept for when it is picked up** (not approved, not built): server-side
+  OpenID Connect authorization-code flow with PKCE, state and nonce, ending in the same session
+  cookies; ID token verified against Google's keys with the existing JWT library (no new
+  dependency); callback through the web app's own origin; no automatic linking to an existing
+  email (email/password sign-up does not prove ownership, so auto-linking would allow
+  pre-account hijacking), linking only while logged in, unlink only if a password exists;
+  optional in development, required in production once enabled.
 - **Demo accounts never in production.** Today nothing prevents it: `seed.js` creates
   `admin@demo.test` and the other demo accounts, with the password published in the README,
   against whatever database it is pointed at. The Phase 9 plan fixes this. It also conflicts with
