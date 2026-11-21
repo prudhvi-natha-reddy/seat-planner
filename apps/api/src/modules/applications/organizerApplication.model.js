@@ -26,8 +26,12 @@ organizerApplicationSchema.index(
     name: "uniq_pending_application",
   },
 );
-organizerApplicationSchema.index({ userId: 1, createdAt: -1 });
-organizerApplicationSchema.index({ status: 1, createdAt: -1 });
+// `_id` last: lists sort by { field, _id } (a stable page order), and the index then gives that
+// order directly instead of an in-memory sort (Phase 9 step 3).
+organizerApplicationSchema.index({ userId: 1, createdAt: -1, _id: -1 });
+organizerApplicationSchema.index({ status: 1, createdAt: -1, _id: -1 });
+// The admin list with no filter, newest first.
+organizerApplicationSchema.index({ createdAt: -1, _id: -1 });
 
 export const OrganizerApplication = mongoose.model(
   "OrganizerApplication",

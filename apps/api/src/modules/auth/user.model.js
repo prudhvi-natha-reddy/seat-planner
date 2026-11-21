@@ -11,8 +11,10 @@ const userSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-// Admin user list: filter by role, newest first.
-userSchema.index({ role: 1, createdAt: -1 });
-userSchema.index({ createdAt: -1 });
+// `_id` last: lists sort by { field, _id } (a stable page order), and the index then gives that
+// order directly instead of an in-memory sort (Phase 9 step 3).
+// Admin user list: filter by role, newest first. Also counts users per role (platform stats).
+userSchema.index({ role: 1, createdAt: -1, _id: -1 });
+userSchema.index({ createdAt: -1, _id: -1 });
 
 export const User = mongoose.model("User", userSchema);

@@ -23,7 +23,9 @@ export async function paginate(Model, filter, { page, limit, sort, projection })
       .skip((page - 1) * limit)
       .limit(limit)
       .lean(),
-    Model.countDocuments(filter),
+    // Unfiltered (the admin lists' first page): the collection's own document count, O(1), instead
+    // of countDocuments({}), which reads the whole collection to count it.
+    Object.keys(filter).length ? Model.countDocuments(filter) : Model.estimatedDocumentCount(),
   ]);
   return { items, total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) };
 }

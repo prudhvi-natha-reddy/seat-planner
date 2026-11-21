@@ -24,5 +24,7 @@ const webhookEventSchema = new mongoose.Schema(
 );
 webhookEventSchema.index({ providerEventId: 1 }, { unique: true, name: "uniq_provider_event" });
 webhookEventSchema.index({ providerPaymentId: 1 });
+// Support's order page lists the webhooks Razorpay sent about the order.
+webhookEventSchema.index({ providerOrderId: 1 });
 
 export const WebhookEvent = mongoose.model("WebhookEvent", webhookEventSchema);

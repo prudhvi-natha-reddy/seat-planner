@@ -739,3 +739,45 @@ status). How the agreed decisions were built:
   headers; `connect-src` kept minimal; `script-src` kept strict; the web client reconnecting after a
   server close. The first run missed the rotation case (the test only looked after a refresh had
   finished); a test for the in-between state was added and now catches it.
+
+### Step 3: performance
+
+Findings PF-1 to PF-7 (severity, measurements, remediation, tests) are in `docs/security-review.md`.
+
+- **How queries were reviewed:** by measurement, not by reading 156 call sites. `pnpm --filter
+@ticketing/api query-audit` runs the whole suite with Mongoose's debug hook recording every query
+  (tagged with the `src/` line that sent it; the tests' own queries are left out), then asks MongoDB
+  to plan each distinct shape and lists collection scans and in-memory sorts.
+  `pnpm --filter @ticketing/api query-bench` measures the fixed queries before and after on
+  production-like volumes. Both are tools, not part of `pnpm test`.
+- **Query-plan test (clarification 7):** `test/queryPlans.test.js` drives every flow through the real
+  routes and services (browse, sign-in, hold, Checkout callback, webhook and its duplicate, sweeper,
+  reconcile, scan, organizer pages, the admin desk, refund and refund webhook, the outbox) and
+  requires every query to read through an index and none to sort in memory, except the accepted
+  ones (PF-6, PF-7), which it names. It walks the whole winning plan and asks only whether a
+  `COLLSCAN` or a `SORT` stage appears, so it does not depend on one plan shape (FETCH over IXSCAN,
+  EXPRESS_IXSCAN, IDHACK, OR, SUBPLAN and SBE plans all pass). A new query without an index fails it.
+- **Partial indexes:** a `{ $type: "string" }` partial index is used only by a query that repeats
+  the condition, so lookups say `onStringIndex(value)` (`lib/db.js`). Measured in MongoDB 7.0:
+  `{ k: "x" }` scans, `{ k: { $eq: "x", $type: "string" } }` uses the index, and so does `{ k: "x" }`
+  on an index partial on `{ $gt: "" }` or `{ $exists: true }`. The unique indexes keep their filter
+  (changing it means dropping a uniqueness guarantee for a moment); new non-unique partial indexes
+  use `$exists`, which plain equalities match.
+- **Index changes:** `_id` appended to the list indexes; new `{ eventId, y, x }` on seats,
+  `{ status, createdAt, _id }` on orders, `{ createdAt, _id }` on applications, and three support
+  indexes (webhook events by order, outbox jobs by order, orders by payment). The replaced indexes are
+  dropped at start-up (`SUPERSEDED_INDEXES` in `lib/db.js`; only non-unique ones, after the new ones
+  exist; a concurrent drop by another instance is ignored), so existing databases do not keep
+  paying for both. Orders now carry 12 indexes; each order is written a handful of times and an
+  update touches only the indexes on the fields it changes.
+- **Other:** platform stats count per known value from indexes instead of `$group` over every
+  document; live tickets are counted from the live-ticket index (by hint: the query names no indexed
+  field); an unfiltered list's total is the collection's own count.
+- **Not changed, on purpose:** `getVisibleEvent` and the auth lookups return Mongoose documents
+  (one document each, microseconds); `.lean()` would drop schema defaults, and events created before
+  Phase 8 rely on the default `maxTicketsPerBuyer`. Every multi-document read already used
+  `.lean()` and a projection, and every list is bounded (pages of at most 50, 6 seats per order,
+  5,000 seats per event, 50 staff per event, user lookups for search capped at 200).
+- **The 1,000-connection test** is in step 4 (memory and shutdown), with the shutdown tests.
+- **Tests added:** `queryPlans.test.js` (5). 19 fixes mutation-checked (each undone in turn; the
+  test failed every time).

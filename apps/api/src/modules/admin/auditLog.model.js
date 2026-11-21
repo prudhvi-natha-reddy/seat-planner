@@ -24,10 +24,12 @@ const auditLogSchema = new mongoose.Schema(
   { timestamps: { createdAt: true, updatedAt: false } },
 );
 
-auditLogSchema.index({ at: -1 });
-auditLogSchema.index({ targetType: 1, targetId: 1, at: -1 });
-auditLogSchema.index({ actorId: 1, at: -1 });
-auditLogSchema.index({ action: 1, at: -1 });
+// `_id` last: lists sort by { field, _id } (a stable page order), and the index then gives that
+// order directly instead of an in-memory sort (Phase 9 step 3).
+auditLogSchema.index({ at: -1, _id: -1 });
+auditLogSchema.index({ targetType: 1, targetId: 1, at: -1, _id: -1 });
+auditLogSchema.index({ actorId: 1, at: -1, _id: -1 });
+auditLogSchema.index({ action: 1, at: -1, _id: -1 });
 
 export class AuditLogIsAppendOnly extends Error {
   constructor() {

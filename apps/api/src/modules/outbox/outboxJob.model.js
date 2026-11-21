@@ -29,6 +29,12 @@ const outboxJobSchema = new mongoose.Schema(
   { timestamps: true },
 );
 outboxJobSchema.index({ status: 1, nextAttemptAt: 1 });
+// Support's order page lists the order's jobs (refunds, emails). $exists, not $type: an equality on
+// the id falls inside an $exists filter, so MongoDB can use it (see lib/db.js, onStringIndex).
+outboxJobSchema.index(
+  { "payload.orderId": 1 },
+  { partialFilterExpression: { "payload.orderId": { $exists: true } } },
+);
 outboxJobSchema.index(
   { dedupeKey: 1 },
   {

@@ -297,3 +297,99 @@ listed in `docs/decisions.md`, Phase 9 step 2).
 - **Plan (Phase 10):** Redis-backed limiters and connection counts; the Socket.io Redis adapter, so
   `disconnectSockets` reaches every instance; the revocation event published through Redis so every
   instance bumps its in-flight generations.
+
+## Step 3: performance review
+
+**Method.** Every query the API sent during the whole test suite (11,717 queries, 140 distinct
+shapes) was recorded through Mongoose's debug hook, tagged with the line of `src/` that issued it,
+and planned by MongoDB against a database with the app's indexes (`pnpm --filter @ticketing/api
+query-audit`). A query was flagged when its winning plan contains a `COLLSCAN` (reads the whole
+collection) or a `SORT` stage (sorts in memory). The first run flagged 28 shapes with a collection
+scan and 18 with an in-memory sort; after the fixes, only the accepted ones below remain. Numbers
+below are from `pnpm --filter @ticketing/api query-bench` (production-like volumes in an in-memory
+MongoDB 7.0.24; AMD Ryzen 5 5600H, 12 threads, 15 GB, Windows 11; median of 25 runs).
+
+**Severity for performance findings:** high (cost grows with all data ever written, on a path every
+buyer or payment takes), medium (grows with data on a common path), low (admin pages or bounded
+growth).
+
+| ID   | Severity | Area                                           | Status        |
+| ---- | -------- | ---------------------------------------------- | ------------- |
+| PF-1 | High     | Payments: Razorpay-id and outbox lookups       | Fixed         |
+| PF-2 | Medium   | Paginated lists sorted in memory               | Fixed         |
+| PF-3 | Low      | Public seat map sorted in memory               | Fixed         |
+| PF-4 | Low      | Support desk: order page and payment-id search | Fixed         |
+| PF-5 | Low      | Platform stats and unfiltered page counts      | Fixed         |
+| PF-6 | Low      | Free-text search                               | Accepted risk |
+| PF-7 | Low      | Small in-memory sorts                          | Accepted risk |
+
+### PF-1: payment lookups read the whole orders and outbox collections
+
+- **Severity:** High. **Area:** `payments.service.js` (webhook, Checkout callback, reconcile, refund
+  webhooks), `outbox.js` (every enqueue), `admin/orders.service.js`.
+- **Evidence:** the indexes on `providerOrderId`, `refund.providerPaymentId` and `dedupeKey` are
+  partial on `{ $type: "string" }`. MongoDB uses a partial index only when the query provably falls
+  inside its filter, and `{ providerOrderId: "order_x" }` does not count, so every lookup scanned
+  the collection. The outbox upsert runs inside the payment transactions, so each scan also held a
+  transaction open. With 50,000 orders: 50,000 documents read, 59.9 ms per webhook lookup; 50,000
+  jobs: 53.2 ms per enqueue.
+- **Remediation:** `onStringIndex(value)` (`lib/db.js`) writes the lookup as
+  `{ $eq: value, $type: "string" }`, which MongoDB matches to the index: 1 document read, 1.5 ms.
+  The indexes themselves are unchanged: changing a unique index's filter means dropping it, and for
+  that moment nothing would stop duplicates.
+- **Regression test:** `test/queryPlans.test.js` (no query scans a collection; the hot paths are
+  among those checked). Mutation-checked for each of the four call paths.
+
+### PF-2: paginated lists were sorted in memory
+
+- **Severity:** Medium. **Area:** public event list, organizer's events, staff scan history, admin
+  users, orders, applications and audit log.
+- **Evidence:** lists sort by `{ field, _id }` (a stable page order), but the indexes ended at
+  `field`, so MongoDB read every matching document and sorted them for each page. Admin orders
+  filtered by status had no status-and-date index at all. Measured: public event list (1,500
+  published events) 1,500 documents and 7.6 ms per page; admin PAID orders (25,000) 25,001 documents
+  and 114.6 ms per page.
+- **Remediation:** `_id` appended to those indexes, plus `{ status, createdAt, _id }` on orders and
+  `{ createdAt, _id }` on applications; the refund-state index uses an `$exists` filter so it can be
+  used. Now 20 documents and 1.5-1.8 ms per page. The replaced indexes are dropped at start-up
+  (`SUPERSEDED_INDEXES`, all non-unique, only after their replacements are built).
+- **Regression tests:** `queryPlans.test.js` (no in-memory sort; superseded indexes dropped).
+
+### PF-3: the public seat map sorted up to 5,000 seats on every page view
+
+- **Severity:** Low. **Area:** `seats.service.js` `getSeatSnapshot`.
+- **Evidence:** sorted by `{ y, x }` in memory; 72.3 ms for 5,000 seats.
+- **Remediation:** index `{ eventId, y, x }` (seats are written once): no sort, 54.7 ms. Most of the
+  remaining time is reading the 5,000 seats themselves.
+- **Regression test:** `queryPlans.test.js`.
+
+### PF-4: support's order page and payment-id search read whole collections
+
+- **Severity:** Low (admin, but `webhookevents` and `outboxjobs` grow with every order).
+- **Remediation:** indexes `webhookevents.providerOrderId`, `outboxjobs.payload.orderId` and
+  `orders.payment.providerPaymentId`; reconcile and refund jobs found by their dedupe keys (the unique
+  index) instead of payload fields.
+- **Regression test:** `queryPlans.test.js`.
+
+### PF-5: platform stats and the unfiltered page count read whole collections
+
+- **Severity:** Low. **Area:** `adminViews.service.js`, `lib/paginate.js`.
+- **Remediation:** users, events and orders are counted per known value from an index (no document
+  read) instead of a `$group` over every document; live tickets are counted from the live-ticket
+  index; an unfiltered list's total uses the collection's own count (O(1)).
+- **Regression test:** `queryPlans.test.js`; the admin stats test still checks the numbers.
+
+### PF-6 (accepted risk): free-text search
+
+- **Severity:** Low. Support's search by name, email or organization is a case-insensitive
+  substring match, which no B-tree index can answer, so it reads the users or applications
+  collection. **Why accepted:** admin-only, one page at a time, user lookups capped at 200. The
+  public event search (`?q=`) reads only published events through the status index and filters
+  them. A text index is the upgrade if either grows.
+
+### PF-7 (accepted risk): small in-memory sorts
+
+- **Severity:** Low. One event's price tiers, one event's staff (at most 50), one staff member's
+  assigned events, one order's webhooks and outbox jobs, and the support search by a Razorpay order
+  or payment id (one order, plus any duplicate-payment refunds linked to it). Each set is small by
+  construction; `queryPlans.test.js` allows exactly these and no others.

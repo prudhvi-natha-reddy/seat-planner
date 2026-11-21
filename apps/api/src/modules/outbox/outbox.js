@@ -1,6 +1,7 @@
 import { logger } from "../../lib/logger.js";
 import { startIntervalTask } from "../../lib/intervalTask.js";
 import { OutboxJob } from "./outboxJob.model.js";
+import { onStringIndex } from "../../lib/db.js";
 
 /** How long a claimed job is reserved for its worker. A worker that dies mid-job frees it after this. */
 export const LEASE_MS = 60_000;
@@ -24,7 +25,7 @@ export async function enqueue(session, { type, payload, dedupeKey, runAt = new D
     return;
   }
   await OutboxJob.updateOne(
-    { dedupeKey },
+    { dedupeKey: onStringIndex(dedupeKey) }, // the unique index, not a collection scan
     { $setOnInsert: { ...job, dedupeKey } },
     { upsert: true, session },
   );

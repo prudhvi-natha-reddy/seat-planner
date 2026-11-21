@@ -1,6 +1,6 @@
 import { ACTIVE_HOLD_STATUSES } from "@ticketing/shared";
 import { AppError } from "../../lib/errors.js";
-import { withTransaction } from "../../lib/db.js";
+import { withTransaction, onStringIndex } from "../../lib/db.js";
 import { paginate, escapeRegex, objectIdOr404 } from "../../lib/paginate.js";
 import { emitSeatChanges, emitOrderUpdated } from "../../lib/seatEvents.js";
 import { User } from "../auth/user.model.js";
@@ -21,11 +21,12 @@ const notFound = () => new AppError(404, "NOT_FOUND", "Order not found");
 /** What a support search box can contain: an order id, a Razorpay id, an email, or a name. */
 async function searchFilter(q) {
   if (/^[a-f\d]{24}$/i.test(q)) return { _id: q };
-  if (/^order_[A-Za-z0-9]+$/.test(q)) return { providerOrderId: q };
+  if (/^order_[A-Za-z0-9]+$/.test(q)) return { providerOrderId: onStringIndex(q) };
   if (/^pay_[A-Za-z0-9]+$/.test(q)) {
     // The order's own payment, the payment it refunded, or an extra payment refunded as a duplicate.
+    // A payment has at most one refund job, keyed `refund:<payment id>` (the unique dedupe index).
     const jobs = await OutboxJob.find(
-      { type: "refund", "payload.paymentId": q },
+      { dedupeKey: onStringIndex(`refund:${q}`) },
       { payload: 1 },
     ).lean();
     const linked = jobs
@@ -34,7 +35,7 @@ async function searchFilter(q) {
     return {
       $or: [
         { "payment.providerPaymentId": q },
-        { "refund.providerPaymentId": q },
+        { "refund.providerPaymentId": onStringIndex(q) },
         { _id: { $in: linked } },
       ],
     };
@@ -104,15 +105,18 @@ export async function orderDetail(id) {
     Event.findById(order.eventId, { title: 1, venue: 1, startsAt: 1, status: 1 }).lean(),
     Ticket.find({ orderId: order._id }).sort({ _id: 1 }).lean(),
     providerIds.length
-      ? WebhookEvent.find({ providerOrderId: { $in: providerIds } }, { __v: 0 })
+      ? WebhookEvent.find({ providerOrderId: providerIds[0] }, { __v: 0 })
           .sort({ processedAt: 1 })
           .lean()
       : [],
     OutboxJob.find(
       {
         $or: [
+          // Every job about this order names it, except reconcile, which is keyed by Razorpay's id.
           { "payload.orderId": String(order._id) },
-          ...(order.providerOrderId ? [{ "payload.providerOrderId": order.providerOrderId }] : []),
+          ...(order.providerOrderId
+            ? [{ dedupeKey: onStringIndex(`reconcile:${order.providerOrderId}`) }]
+            : []),
         ],
       },
       {
@@ -303,7 +307,7 @@ export async function adminRetryRefund(admin, id, { reason }) {
     );
     const dedupeKey = `refund:${paymentId}`;
     const job = await OutboxJob.findOne(
-      { dedupeKey },
+      { dedupeKey: onStringIndex(dedupeKey) },
       { status: 1, lastError: 1 },
       { session },
     ).lean();

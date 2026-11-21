@@ -1,3 +1,4 @@
+import { ROLES, EVENT_STATUSES, ORDER_STATUSES } from "@ticketing/shared";
 import { User } from "../auth/user.model.js";
 import { Event } from "../events/event.model.js";
 import { Order } from "../orders/order.model.js";
@@ -6,29 +7,38 @@ import { OrganizerApplication } from "../applications/organizerApplication.model
 import { paginate } from "../../lib/paginate.js";
 import { AuditLog } from "./auditLog.model.js";
 
-const counts = (rows) => Object.fromEntries(rows.map((r) => [r._id, r.n]));
+/**
+ * How many documents have each value of `field`, values with none left out. One count per known
+ * value, each answered from an index that starts with `field` (no document is read), instead of a
+ * $group over the whole collection, which reads every document.
+ */
+async function countBy(Model, field, values) {
+  const ns = await Promise.all(values.map((v) => Model.countDocuments({ [field]: v })));
+  return Object.fromEntries(values.map((v, i) => [v, ns[i]]).filter(([, n]) => n > 0));
+}
 
 /** Platform numbers for the admin home. Revenue: captured and kept (PAID orders), as in analytics. */
 export async function platformStats() {
-  const group = (Model, field) =>
-    Model.aggregate([{ $group: { _id: `$${field}`, n: { $sum: 1 } } }]);
   const [users, events, orders, revenue, liveTickets, pendingApplications, failedRefunds] =
     await Promise.all([
-      group(User, "role"),
-      group(Event, "status"),
-      group(Order, "status"),
+      countBy(User, "role", ROLES),
+      countBy(Event, "status", EVENT_STATUSES),
+      countBy(Order, "status", ORDER_STATUSES),
       Order.aggregate([
         { $match: { status: "PAID" } },
         { $group: { _id: null, cents: { $sum: "$payment.amountCents" } } },
       ]),
-      Ticket.countDocuments({ isLive: true }),
+      // Read from the live-ticket index (partial on isLive: true): every key in it is a live
+      // ticket, so counting its keys reads no documents. Without the hint MongoDB scans the
+      // collection, since the query names no indexed field.
+      Ticket.countDocuments({ isLive: true }).hint("uniq_live_ticket_per_seat"),
       OrganizerApplication.countDocuments({ status: "PENDING" }),
       Order.countDocuments({ "refund.status": "FAILED" }),
     ]);
   return {
-    usersByRole: counts(users),
-    eventsByStatus: counts(events),
-    ordersByStatus: counts(orders),
+    usersByRole: users,
+    eventsByStatus: events,
+    ordersByStatus: orders,
     revenueCents: revenue[0]?.cents ?? 0,
     liveTickets,
     pendingApplications,

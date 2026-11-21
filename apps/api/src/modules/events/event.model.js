@@ -22,8 +22,11 @@ const eventSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
-eventSchema.index({ status: 1, startsAt: 1 });
+// `_id` last: lists sort by { field, _id } (a stable page order), and the index then gives that
+// order directly instead of an in-memory sort (Phase 9 step 3).
+// Public list: published events, soonest first.
+eventSchema.index({ status: 1, startsAt: 1, _id: 1 });
 // "My events, newest first" for organizers.
-eventSchema.index({ organizerId: 1, createdAt: -1 });
+eventSchema.index({ organizerId: 1, createdAt: -1, _id: -1 });
 
 export const Event = mongoose.model("Event", eventSchema);

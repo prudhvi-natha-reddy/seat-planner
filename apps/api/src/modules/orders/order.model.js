@@ -95,13 +95,24 @@ orderSchema.index(
   },
 );
 orderSchema.index({ eventId: 1, status: 1 });
-orderSchema.index({ userId: 1, createdAt: -1 });
-// Admin order list (newest first) and its refund-state filter ("show me failed refunds").
-orderSchema.index({ createdAt: -1 });
+// `_id` last: lists sort by { field, _id } (a stable page order), and the index then gives that
+// order directly instead of an in-memory sort (Phase 9 step 3).
+orderSchema.index({ userId: 1, createdAt: -1, _id: -1 });
+// Admin order list (newest first) and its refund-state filter ("show me failed refunds"). $exists,
+// not $type: `{ "refund.status": "FAILED" }` falls inside an $exists filter, so it can be used.
+orderSchema.index({ createdAt: -1, _id: -1 });
 orderSchema.index(
-  { "refund.status": 1, createdAt: -1 },
-  { partialFilterExpression: { "refund.status": { $type: "string" } } },
+  { "refund.status": 1, createdAt: -1, _id: -1 },
+  { partialFilterExpression: { "refund.status": { $exists: true } } },
 );
+// Support search by Razorpay payment id (with the refund's payment id, above).
+orderSchema.index(
+  { "payment.providerPaymentId": 1 },
+  { partialFilterExpression: { "payment.providerPaymentId": { $exists: true } } },
+);
+// Admin order list filtered by status, newest first. Without it a status filter (PAID, most orders)
+// reads every matching order and sorts them in memory for each page.
+orderSchema.index({ status: 1, createdAt: -1, _id: -1 });
 // The expiry sweeper's query: active orders past their hold time, oldest first.
 orderSchema.index({ status: 1, holdExpiresAt: 1 });
 

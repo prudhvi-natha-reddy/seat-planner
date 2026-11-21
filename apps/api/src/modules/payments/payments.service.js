@@ -1,6 +1,6 @@
 import { ACTIVE_HOLD_STATUSES } from "@ticketing/shared";
 import { AppError } from "../../lib/errors.js";
-import { withTransaction, isDuplicateKeyError } from "../../lib/db.js";
+import { withTransaction, isDuplicateKeyError, onStringIndex } from "../../lib/db.js";
 import { emitSeatChanges, emitOrderUpdated } from "../../lib/seatEvents.js";
 import { logger } from "../../lib/logger.js";
 import { User } from "../auth/user.model.js";
@@ -422,7 +422,10 @@ export function createPaymentsService({ razorpay, env }) {
 
   /** @returns {Promise<{ outcome: string, order: object | null }>} */
   async function applyCapturedPayment(payment, webhook = null) {
-    const found = await Order.findOne({ providerOrderId: payment.orderId }, { _id: 1 }).lean();
+    const found = await Order.findOne(
+      { providerOrderId: onStringIndex(payment.orderId) },
+      { _id: 1 },
+    ).lean();
     if (!found) {
       // Not one of ours (another integration on the same Razorpay account): acknowledge and move on.
       if (webhook) return recordOnly(webhook, payment, "UNKNOWN_ORDER");
@@ -458,7 +461,10 @@ export function createPaymentsService({ razorpay, env }) {
    * Idempotent, like everything that reaches `settle`.
    */
   async function reconcile(providerOrderId) {
-    const order = await Order.findOne({ providerOrderId }, { status: 1 }).lean();
+    const order = await Order.findOne(
+      { providerOrderId: onStringIndex(providerOrderId) },
+      { status: 1 },
+    ).lean();
     // Settled already: nothing to look for. (Checkout takes no new payment on a paid order; an extra
     // one that still lands, such as a late bank authorization, is refunded by settle on its webhook.)
     if (!order || order.status === "PAID" || order.status === "REFUNDED") return;
@@ -482,7 +488,7 @@ export function createPaymentsService({ razorpay, env }) {
     try {
       const outcome = await withTransaction(async (session) => {
         const now = new Date();
-        const mine = { "refund.providerPaymentId": refund.payment_id };
+        const mine = { "refund.providerPaymentId": onStringIndex(refund.payment_id) };
         const r = await Order.updateOne(
           // A late "failed" must not undo a refund already known to be processed.
           processed

@@ -9,7 +9,9 @@
     "test": "vitest run",
     "dev:memory": "node --env-file-if-exists=../../.env src/scripts/dev-memory.js",
     "seed": "node src/scripts/seed.js",
-    "razorpay:check": "node --env-file-if-exists=../../.env src/scripts/razorpay-check.js"
+    "razorpay:check": "node --env-file-if-exists=../../.env src/scripts/razorpay-check.js",
+    "query-audit": "node test/queryAudit.run.js",
+    "query-bench": "node test/queryBench.run.js"
   },
   "dependencies": {
     "@ticketing/shared": "workspace:*",
