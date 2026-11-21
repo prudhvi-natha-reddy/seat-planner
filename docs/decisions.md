@@ -403,3 +403,26 @@ step implemented them.
   price, a sale just after midnight IST) and a randomised one compared with an independent count;
   the three views of the money (totals, by day, by section) always add up to the same total. Owner
   only: other organizers get 404, other roles (admins included) 403.
+
+### Step 4: purchase limit per buyer per event
+
+- **The setting.** `maxTicketsPerBuyer` on each event, 1-20, default 6, editable by the organizer at
+  any time (it applies to new purchases). It counts live tickets across all of the buyer's orders,
+  plus the hold being made. The per-order cap of 6 still applies on top.
+- **Checked twice.** At hold time, inside the hold transaction (409 `PURCHASE_LIMIT` with `limit`,
+  `owned` and `remaining`), which is race-free because a buyer can have only one active hold per
+  event. And again where tickets are issued, inside the Phase 7 settle transaction, because a late
+  payment for an expired order can arrive after the buyer bought other seats. Over the limit there,
+  the payment is refunded (reason `PURCHASE_LIMIT`) through the existing refund path and outbox, and
+  any seats it re-acquired are let go. The settle flow is otherwise unchanged.
+- **Why a counter document (`purchaseCounts`).** Two transactions that each count the buyer's
+  tickets can both see "0 of 4" and both add 3: under snapshot isolation neither writes anything the
+  other reads, so MongoDB sees no conflict (write skew). Every ticket-issuing transaction instead
+  updates one counter document per buyer and event, with a conditional increment. Two issuers now
+  write the same document: one commits, the other conflicts, re-runs and sees the new count.
+  Missing counters are created on first use from the live tickets that already exist.
+- **Tested**, including two orders of one buyer settling at the same moment while both also race to
+  create the counter: one is `PAID`, the other refunded, every time (10 runs of 3 rounds). Checked
+  by mutation: a count-then-check version with no shared document issued 6 tickets against a limit
+  of 4 in 3 of 3 runs. A first mutant that still wrote the counter unconditionally did not fail,
+  which showed that the shared write, not the condition, is what serializes the transactions.

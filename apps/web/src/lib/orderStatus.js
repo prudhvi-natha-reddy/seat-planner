@@ -7,6 +7,9 @@ const REFUND_REASON = {
     "your seats by then. Nobody was charged for seats they did not get.",
   AMOUNT_MISMATCH: "The amount paid did not match the order total.",
   EVENT_UNAVAILABLE: "The event is no longer on sale.",
+  PURCHASE_LIMIT:
+    "These tickets would have taken you past the limit one person can buy for this event, so " +
+    "we refunded them.",
 };
 
 const REFUND_STATUS = {

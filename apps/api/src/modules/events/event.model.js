@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { EVENT_STATUSES } from "@ticketing/shared";
+import { EVENT_STATUSES, PURCHASE_LIMIT } from "@ticketing/shared";
 
 const eventSchema = new mongoose.Schema(
   {
@@ -11,6 +11,14 @@ const eventSchema = new mongoose.Schema(
     salesOpenAt: { type: Date, required: true },
     salesCloseAt: { type: Date, required: true },
     status: { type: String, enum: EVENT_STATUSES, default: "draft", required: true },
+    /** Most tickets one buyer may own for this event, across all their orders. */
+    maxTicketsPerBuyer: {
+      type: Number,
+      min: PURCHASE_LIMIT.MIN,
+      max: PURCHASE_LIMIT.MAX,
+      default: PURCHASE_LIMIT.DEFAULT,
+      validate: Number.isInteger,
+    },
   },
   { timestamps: true },
 );

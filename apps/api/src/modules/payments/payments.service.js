@@ -10,6 +10,7 @@ import { SeatHold } from "../holds/seatHold.model.js";
 import { takenSeats, dropHolds } from "../holds/holds.service.js";
 import { Ticket } from "../tickets/ticket.model.js";
 import { enqueue } from "../outbox/outbox.js";
+import { reserveTickets, limitOf } from "../purchases/purchases.js";
 import { WebhookEvent } from "./webhookEvent.model.js";
 import { CURRENCY, RazorpayError } from "./razorpay.js";
 
@@ -279,7 +280,7 @@ export function createPaymentsService({ razorpay, env }) {
   }
 
   /** Tickets for every seat, or (via SeatsGone / a pre-check) the refund path. */
-  async function fulfil(session, order, payment, now) {
+  async function fulfil(session, order, payment, now, event) {
     const seatIds = order.items.map((i) => String(i.seatId));
     const own = await SeatHold.find(
       { orderId: order._id },
@@ -315,6 +316,17 @@ export function createPaymentsService({ razorpay, env }) {
         throw err;
       }
     }
+
+    // Purchase limit, enforced where tickets are issued: a late payment, or two of the buyer's orders
+    // settling at once, must not take them past it. Conflict-safe (one counter document, see
+    // purchases.js); over the limit, the payment is refunded instead.
+    const withinLimit = await reserveTickets(session, {
+      eventId: order.eventId,
+      userId: order.userId,
+      n: seatIds.length,
+      limit: limitOf(event),
+    });
+    if (!withinLimit) return refundOrder(session, order, payment, "PURCHASE_LIMIT", now);
 
     await SeatHold.deleteMany({ orderId: order._id }, { session });
     try {
@@ -377,7 +389,11 @@ export function createPaymentsService({ razorpay, env }) {
         result = { outcome: "DUPLICATE_PAYMENT_REFUNDED", sold: [], freed: [] };
       }
     } else {
-      const event = await Event.findById(order.eventId, { status: 1 }, { session }).lean();
+      const event = await Event.findById(
+        order.eventId,
+        { status: 1, maxTicketsPerBuyer: 1 },
+        { session },
+      ).lean();
       const reason =
         forcedReason ??
         (payment.amountCents !== order.totalCents || payment.currency !== CURRENCY
@@ -387,7 +403,7 @@ export function createPaymentsService({ razorpay, env }) {
             : null);
       result = reason
         ? await refundOrder(session, order, payment, reason, now)
-        : await fulfil(session, order, payment, now);
+        : await fulfil(session, order, payment, now, event);
     }
     if (webhook) await recordWebhook(session, webhook, payment, result.outcome, now);
     return { ...result, orderId: order._id, userId: order.userId, eventId: order.eventId };

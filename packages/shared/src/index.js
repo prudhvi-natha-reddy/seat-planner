@@ -22,6 +22,9 @@ export const MAX_PAGE_SIZE = 50;
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i, "Invalid id");
 
+/** Purchase limit per buyer per event (anti-scalping): organizers pick 1-20, default 6. */
+export const PURCHASE_LIMIT = { DEFAULT: 6, MIN: 1, MAX: 20 };
+
 export const eventCreateSchema = z.object({
   title: z.string().trim().min(1).max(120),
   description: z.string().trim().max(5000).default(""),
@@ -29,6 +32,12 @@ export const eventCreateSchema = z.object({
   startsAt: z.coerce.date(),
   salesOpenAt: z.coerce.date(),
   salesCloseAt: z.coerce.date(),
+  maxTicketsPerBuyer: z
+    .number()
+    .int()
+    .min(PURCHASE_LIMIT.MIN)
+    .max(PURCHASE_LIMIT.MAX)
+    .default(PURCHASE_LIMIT.DEFAULT),
 });
 
 /** Status is deliberately absent: it only changes through publish. */
@@ -126,7 +135,12 @@ export const staffAssignSchema = z.object({
 // ---- Payments and tickets (Phase 7) ----
 
 /** Why an order that was paid for got its money back instead of tickets. */
-export const REFUND_REASONS = ["SEATS_TAKEN", "AMOUNT_MISMATCH", "EVENT_UNAVAILABLE"];
+export const REFUND_REASONS = [
+  "SEATS_TAKEN",
+  "AMOUNT_MISMATCH",
+  "EVENT_UNAVAILABLE",
+  "PURCHASE_LIMIT", // the payment would have taken the buyer past the event's ticket limit
+];
 /** REQUESTED: decided, queued or in progress at Razorpay. PROCESSED: money on its way back. */
 export const REFUND_STATUSES = ["REQUESTED", "PROCESSED", "FAILED"];
 

@@ -25,6 +25,8 @@ const REFUND_WHY = {
     "booked by someone else.",
   AMOUNT_MISMATCH: "The amount paid did not match the order total.",
   EVENT_UNAVAILABLE: "The event is no longer on sale.",
+  PURCHASE_LIMIT:
+    "These tickets would have taken you past the limit of tickets one person can buy for this event.",
 };
 
 const layout = (title, inner) =>

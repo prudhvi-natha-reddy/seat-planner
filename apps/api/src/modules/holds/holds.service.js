@@ -10,6 +10,7 @@ import { Seat } from "../seats/seat.model.js";
 import { Section } from "../events/section.model.js";
 import { Ticket } from "../tickets/ticket.model.js";
 import { SeatHold } from "./seatHold.model.js";
+import { ticketsOwned, limitOf } from "../purchases/purchases.js";
 
 /**
  * Thrown inside a transaction when a unique index rejects a write. The transaction is already aborted
@@ -37,6 +38,16 @@ const activeHoldExists = (orderId) =>
   new AppError(409, "ACTIVE_HOLD_EXISTS", "You already have seats on hold for this event", {
     orderId: orderId ? String(orderId) : null,
   });
+
+const overLimit = (limit, owned) =>
+  new AppError(
+    409,
+    "PURCHASE_LIMIT",
+    owned
+      ? `You can buy up to ${limit} tickets for this event and already have ${owned}.`
+      : `You can buy up to ${limit} tickets for this event.`,
+    { limit, owned, remaining: Math.max(0, limit - owned) },
+  );
 
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 
@@ -163,6 +174,11 @@ export async function acquireHold({ user, event, seatIds, idempotencyKey, now = 
         { session },
       ).lean();
       if (active) throw activeHoldExists(active._id);
+
+      // 2b. Purchase limit: tickets already owned plus this hold must fit. Checked again when the
+      //     tickets are issued (payments.service), where a late payment could otherwise exceed it.
+      const owned = await ticketsOwned(session, event._id, user.id);
+      if (owned + seatIds.length > limitOf(event)) throw overLimit(limitOf(event), owned);
 
       // 3. Friendly pre-check: reports exactly which seats are taken in the common, non-racing case.
       const taken = await takenSeats(event._id, seatIds, now, session);
