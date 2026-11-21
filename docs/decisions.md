@@ -914,6 +914,10 @@ Step 5 (`7adcfe6`) was approved on 2026-11-22, subject to closing four decisions
 
 #### Proposed for approval: shared-IP login and sign-up limits (SR-28)
 
+> **Decided 2026-11-22:** R1, R2, R3, R6 and R7 approved as proposed below; R4 approved with
+> modifications; R5 rejected as proposed. The revised R4 and R5 are in "SR-28 and MS-7: decisions
+> and the revised plan", at the end of this file.
+
 **Can it be done without weakening brute-force protection?** Yes, but not by raising the per-IP
 limit to 60 on its own. What each attack gets with today's limits, with the proposal as written,
 and with the additions below:
@@ -983,6 +987,9 @@ fast one IP can add keys, and Phase 10's Redis (SR-20) removes the cap.
 
 #### Proposed for approval: duplicate-payment refunds recorded on the order (MS-7)
 
+> **Decided 2026-11-22:** F1 approved, F2 rejected. The F1 design is in "SR-28 and MS-7: decisions
+> and the revised plan", at the end of this file.
+
 - **F1 (recommended).** Orders gain `extraPayments: [{ providerPaymentId, amountCents, method,
 capturedAt, refund: { reason: "DUPLICATE_PAYMENT", status, providerRefundId, requestedAt,
 processedAt } }]`.
@@ -1003,3 +1010,300 @@ processedAt } }]`.
     refund.
   - No second refund is made.
   - The order's own payment, status and tickets are unchanged.
+
+### SR-28 and MS-7: decisions and the revised plan (2026-11-22)
+
+**Decided on 2026-11-22:**
+
+- **SR-28.** R1, R2, R3, R6 and R7 approved as proposed. R4 approved with modifications: keep
+  account-wide protection after 20 failures across IPs; never lock or disable an account
+  permanently; progressive restrictions on further attempts, with a reasonable maximum; a reliable
+  password-reset and account-recovery path, so legitimate users can recover access; attackers must
+  not be able to cause indefinite lockouts. R5 rejected as proposed: a known-device cookie must not
+  bypass account-wide limits entirely. It may be a trusted-device signal that reduces friction or
+  influences risk evaluation, but must never bypass authentication, session revocation or
+  server-side controls. Trust must be established through a secure authenticated process, and a
+  copied or stolen cookie must not become a permanent bypass. Tests must cover password spraying,
+  distributed guessing, account-lockout abuse, shared-IP users, trusted-device misuse and account
+  recovery.
+- **MS-7.** F1 approved, F2 rejected. Extra payments and their refunds are recorded on the order,
+  keeping Razorpay payment and refund ids, amounts, states and timestamps, and the link between the
+  original payment, the duplicate and its refund. Refund processing stays idempotent, and duplicate
+  webhooks and retried jobs cannot cause a duplicate refund. No unnecessary personal data or payment
+  credentials are stored.
+- **Workflow.** Specs updated and the plan presented before any code. Building starts once the final
+  R1 to R7 design is approved: one commit per step, the full regression run after each, all Phase
+  7 and Phase 8 payment, refund, session and audit behaviour preserved. Phase 9 ends with these
+  changes; no Phase 10 work.
+
+**Status: the designs below await approval. Nothing is built.**
+
+#### Final R1 to R7 design (for approval)
+
+R1, R2, R3, R6 and R7 are as approved. R4 and R5 are revised.
+
+1. **R1. Per IP: 60 requests a minute** across login, sign-up and the two password-reset routes
+   (`RATE_LIMIT_AUTH_PER_IP` 20 → 60).
+2. **R2. Per IP: 20 failures a minute.** A failure is a wrong email or password, a sign-up with an
+   email that is already taken, or an invalid password-reset link.
+3. **R3. Per account and IP: progressive restrictions.** 5 failures are free, then a 1-minute
+   restriction, doubling with each further failure (2, 4, 8, then 15 minutes at most). A successful
+   login from that IP clears it, and 24 hours without a failure resets it. Replaces
+   `RATE_LIMIT_LOGIN_PER_EMAIL`.
+4. **R4. Per account, all IPs: progressive restrictions, never a lockout.**
+   - One failure count per account, from every source. From 20 failures, password logins from
+     browsers not trusted for the account are restricted, 1 minute doubling to 15 minutes at most.
+     From 50 failures, trusted browsers (R5) are restricted too, on the same steps.
+   - Never permanent: nothing is stored on the account, no one has to unlock it, and each
+     restriction ends after at most 15 minutes. The count is cleared by a successful login or a
+     completed password reset, and is reset after 24 hours without a failure.
+   - Only new password logins are restricted. Existing sessions (refresh tokens, 7 days), logout and
+     password reset are not.
+   - **Recovery: password reset by email** (new).
+     - `POST /auth/password/forgot { email }` always answers 202 with the same message ("if an
+       account uses this address, we have emailed a link"). It is limited to 3 an hour per email
+       (this also bounds email bombing) and 30 an hour per IP, within R1. Login restrictions do not
+       apply to it.
+     - For a real account (not a demo account in production), a `passwordResets` record and an
+       email job are written in one transaction. The email job makes the token when it sends: 32
+       random bytes, of which only the SHA-256 hash is stored, valid for 30 minutes, single use. A
+       newer request replaces an older one. The raw token is never stored: not in the record, not
+       in the job.
+     - The link is `WEB_URL/reset-password#token=…`. In the fragment, the token is never sent to a
+       server, never logged and never in a Referer header. The page posts it in the request body.
+     - `POST /auth/password/reset { token, password }` uses the token atomically (once). Then:
+       - one transaction sets the new password (the same rules as sign-up) and ends every session
+         of the account;
+       - after the commit: every live connection of the account is closed, its trusted devices are
+         revoked, its R3 and R4 counts are cleared, and a "your password was changed" email is
+         queued;
+       - this browser is signed in with a new session and a new trusted device.
+     - An invalid, expired or used link gets one generic 400 and counts towards R2.
+     - Web: a "Forgot your password?" link on the login form, and pages `/forgot-password` and
+       `/reset-password`, both under the strict CSP.
+   - Admins still never set passwords (Phase 8 decision 3). Recovery needs access to the account's
+     email, so an address mistyped at sign-up cannot recover (there is no email verification;
+     limitation).
+5. **R5. Trusted devices: a signal, never a bypass.**
+   - **Trust is established only by a successful authentication:** a password login that passed
+     every limit and the password check, a sign-up, or a completed password reset.
+   - **The cookie:** httpOnly, Secure in production, SameSite=Strict, path `/api/v1/auth`, holding
+     a random 256-bit token. The server stores only its SHA-256 hash, with the user, the session it
+     was issued with, `expiresAt` (30 days from issue, never extended) and `revokedAt`. At most 10
+     per account: the oldest is revoked first. Expired records are deleted by a TTL index.
+   - **What it changes, only on a password login to that same account:** R3 is counted per trusted
+     device instead of per IP, so other people's failures behind a shared IP do not restrict the
+     owner's browser. R4 restricts it from 50 failures instead of 20.
+   - **What it never changes:**
+     - the password check;
+     - R1 and R2 (the per-IP limits still count it);
+     - R4's 50-failure ceiling, which applies to every device;
+     - sessions (it cannot create, extend or restore one);
+     - session revocation, CSRF, role checks or any other server-side check.
+
+     Nothing but password login reads it.
+
+   - **A copied or stolen cookie expires on its own:**
+     - each successful login from the browser replaces it, so a copy stops working at the owner's
+       next login;
+     - it is revoked when the session it was issued with is ended as stolen (a replayed refresh
+       token) and at a password reset (all of the account's trusted devices);
+     - it expires after 30 days whatever happens.
+
+     Until then it gives at most the trusted allowance: 5 guesses per device, then restrictions,
+     within the account's 50.
+
+   - Logout does not revoke it: it records "this browser has signed in before", not a session.
+6. **R6. Sign-up:** per IP 20 a minute and 200 an hour; per email 5 an hour; within R1. A taken email
+   counts towards R2.
+7. **R7. Answers stay generic.**
+   - One 401 `INVALID_CREDENTIALS` for every failed login, and one 429 `RATE_LIMITED` with
+     `Retry-After` for every restriction, the same for real and made-up accounts. Counts are kept
+     per hashed email whether or not an account exists.
+   - The forgot-password answer is always the same.
+   - A restricted attempt is refused before the password check and is not counted.
+   - Restrictions refuse; they never slow answers down.
+
+**Counted before the password is checked.** R2, R3 and R4 count an attempt as a failure in the same
+synchronous step as their check, before the password check, and a success then takes it back. So
+100 guesses sent at the same moment cannot all slip past a budget of 5 while the first ones are
+still being checked. (Per instance until Phase 10's Redis does the same atomically, SR-20.)
+
+**How this stops brute force:**
+
+| Attack                                         | Bound                                                                                          |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| One account from one IP                        | R3: 5, then 1 to 15 minute restrictions: about 100 guesses a day (today 14,400)                |
+| One account from many IPs                      | R4: 20 across all IPs, then restrictions: about 120 a day (today 14,400)                       |
+| One account with a stolen trusted cookie       | R4's 50 applies to it too: about 150 a day at most, and only until the cookie stops working    |
+| One password tried on many accounts (spraying) | R2: 20 failures a minute per IP (today's ceiling)                                              |
+| Spraying from many IPs                         | Not stopped by per-IP limits, as today (limitation; the defence is password strength)          |
+| Guessing a reset link                          | 256-bit tokens, 30 minutes, single use; failures count towards R2                              |
+| Finding registered emails via login or reset   | Not possible: identical answers. Sign-up still shows it (SR-16, accepted), at R2's 20 a minute |
+
+**How this stops attacker-induced lockouts:**
+
+1. **No lockout state.** Restrictions are temporary (15 minutes at most each), apply only to new
+   password logins, and are forgotten after 24 hours without a failure. An attacker cannot touch the
+   owner's existing sessions.
+2. **Hammering does not help.** Restricted attempts are refused and not counted. After the 20th
+   failure an attacker adds at most one counted failure per restriction, so keeping untrusted
+   logins restricted takes about 4 attempts an hour, and getting from 20 to 50 (where trusted
+   browsers are restricted too) takes about 7 hours of continuous effort.
+3. **The owner's own browser keeps working** through the untrusted restriction (R5).
+4. **Recovery always works.** Password reset is never restricted by failed logins. Completing it
+   clears the counts, ends any other session, revokes old trusted devices and signs the owner in on
+   a newly trusted browser. The attacker then has to start again from zero, and the owner's browser
+   is trusted. At worst, an attacker can make the owner use the reset email. They can never keep
+   the owner out.
+
+**Settings:**
+
+| Setting                              | Default |
+| ------------------------------------ | ------- |
+| `RATE_LIMIT_AUTH_PER_IP`             | 60      |
+| `RATE_LIMIT_AUTH_FAILURES_PER_IP`    | 20      |
+| `LOGIN_FREE_FAILURES_PER_ACCOUNT_IP` | 5       |
+| `LOGIN_FREE_FAILURES_PER_ACCOUNT`    | 20      |
+| `LOGIN_FREE_FAILURES_TRUSTED`        | 50      |
+| `LOGIN_RESTRICTION_FIRST_SEC`        | 60      |
+| `LOGIN_RESTRICTION_MAX_SEC`          | 900     |
+| `LOGIN_FAILURES_FORGET_HOURS`        | 24      |
+| `RATE_LIMIT_SIGNUP_PER_IP`           | 20      |
+| `RATE_LIMIT_SIGNUP_PER_IP_HOURLY`    | 200     |
+| `RATE_LIMIT_SIGNUP_PER_EMAIL_HOURLY` | 5       |
+| `RATE_LIMIT_RESET_PER_EMAIL_HOURLY`  | 3       |
+| `RATE_LIMIT_RESET_PER_IP_HOURLY`     | 30      |
+| `PASSWORD_RESET_TTL_MIN`             | 30      |
+| `TRUSTED_DEVICE_TTL_DAYS`            | 30      |
+| `TRUSTED_DEVICES_PER_ACCOUNT`        | 10      |
+
+`RATE_LIMIT_LOGIN_PER_EMAIL` is removed (replaced by R3).
+
+**Tests (fake clock; each safeguard mutation-checked):**
+
+- **Password spraying:** one IP trying one password on 100 accounts is refused after 20 failures in
+  a minute, and its other requests count towards R1. From 30 IPs, each IP gets at most 20 (the
+  documented limitation, stated by the test).
+- **Distributed guessing:** one account from 25 IPs: untrusted logins are restricted after 20
+  failures with the 1/2/4/8/15-minute steps, and no more than one counted guess per restriction.
+  100 simultaneous guesses against a fresh account: at most 5 per IP and 20 in all are checked.
+- **Account-lockout abuse:** an attacker driving the account past 20:
+  - the owner's existing session keeps working;
+  - the owner's trusted browser still logs in;
+  - restrictions never exceed 15 minutes and end on their own;
+  - hammering during a restriction does not extend it;
+  - after 50, trusted browsers are restricted too, but password reset still works and signs the
+    owner in;
+  - counts are forgotten after 24 hours;
+  - no account field changes.
+- **Shared-IP users:** 60 people behind one IP log in within a minute, 10 of them after one typo,
+  and all get in. An attacker behind that IP guessing one account is restricted while the others,
+  and the owner elsewhere, are not.
+- **Trusted-device misuse:**
+  - the cookie never logs in without the password, never refreshes or creates a session, and is
+    not accepted for another account;
+  - a forged or random value counts as untrusted, with the same answers;
+  - a copy stops working after the owner's next login, after a password reset, after the session
+    it came with is ended as stolen, and after 30 days;
+  - trusted browsers still count towards R1 and R2 and are restricted at 50;
+  - the eleventh device revokes the oldest;
+  - it is issued only on a successful login, sign-up or reset, never on a failed attempt.
+- **Account recovery:**
+  - the same answer for real and made-up addresses, and an email only for real ones;
+  - no raw token in the database or the job;
+  - the link uses the fragment;
+  - single use, 30-minute expiry, a newer request replaces an older one;
+  - an invalid link counts towards R2;
+  - 3 an hour per email and 30 an hour per IP;
+  - reset during an R4 restriction works, clears the counts, ends the old sessions and closes their
+    live connections, revokes trusted devices, signs in and sends the "password changed" email;
+  - no email for a demo account in production.
+- **Generic answers (R7):** status, body and headers are the same for real and made-up accounts,
+  for every restriction and for forgot-password.
+- **Unchanged:** the existing auth, session, refresh, demo-guard and security tests pass unmodified.
+  The TTL test's agreed list gains the two new collections (spec change 7 below).
+
+#### MS-7, F1 design (approved; details for review)
+
+- **On the order:** `extraPayments`, one entry per extra payment, written once:
+
+  ```text
+  { providerPaymentId, settledPaymentId, amountCents, currency, method, capturedAt, detectedAt,
+    refund: { reason: "DUPLICATE_PAYMENT", status, providerRefundId, amountCents,
+              requestedAt, processedAt } }
+  ```
+
+  - `settledPaymentId` is the payment the order kept (or refunded), so the original payment, the
+    duplicate and its refund are linked on one record, under the order's Razorpay order id.
+  - `method` is Razorpay's method name (`upi`, `card` and so on), as `order.payment` already
+    stores. No card, VPA, bank, email or phone details.
+
+- **Written** in the same `settle` transaction that decides the refund. The push is guarded by the
+  payment id, so a second webhook, the callback or reconcile cannot add it twice. An extra payment
+  already recorded is never queued for a refund again, even after its job has been deleted. The
+  outcome (`DUPLICATE_PAYMENT_REFUNDED`) and the PAID order's own payment, status and tickets are
+  unchanged.
+- **Refund states** as for the order's own refund: `PENDING` → `PROCESSING` → `SUCCEEDED`, or
+  `FAILED`, forward only.
+  - The refund job stores Razorpay's refund id and state on the entry. Its existing check of
+    Razorpay's refunds for the payment, before creating one, stays.
+  - `refund.processed` and `refund.failed` update the entry and are recorded as `REFUND_PROCESSED`
+    or `REFUND_FAILED` (today `UNKNOWN_ORDER`). This happens in the webhook's transaction, as
+    before.
+  - A job that runs out of retries marks the entry `FAILED`.
+- **Support:**
+  - The order page shows extra payments from the order.
+  - Searching by a duplicate payment id finds the order through the new index, no longer through
+    the refund job, which is deleted after 90 days.
+  - The refund-state filter and the failed-refund count include extra payments.
+  - **New:** a failed extra-payment refund can be retried (`POST /admin/orders/:id/refund/retry`
+    takes an optional `paymentId`). It re-queues the same job (the same dedupe key), with one audit
+    record, exactly like the order's own refund. Today such a refund cannot be retried at all.
+- **Indexes (orders):** partial `extraPayments.providerPaymentId` (`$exists`), for refund jobs,
+  webhooks and support search; partial `{ extraPayments.refund.status, createdAt, _id }`, for the
+  filter and the count. Both are multikey and present only on orders that were paid twice.
+- **Not changed:** analytics (revenue counts the order's own payment, never an extra one); the
+  buyer's emails; the order's own refund.
+- **No backfill:** nothing has run in production. In development databases, older duplicates stay
+  visible through their jobs until those age out.
+- **Tests:**
+  - one entry and one refund for an extra payment confirmed by 2 webhooks, the callback and
+    reconcile, at the same time;
+  - the states follow the job and both webhooks, forward only;
+  - after the jobs and summaries are deleted, the order still shows the payment, the refund and its
+    id, and a replayed callback queues nothing and refunds nothing;
+  - an admin retry of a failed refund makes exactly one refund and writes one audit record;
+  - the order's own payment, status, tickets and analytics are unchanged;
+  - no personal fields are stored;
+  - the query-plan test covers the new lookups.
+
+#### Spec changes for approval
+
+1. `orders.extraPayments` and two partial indexes (F1, as above).
+2. The support retry accepts an extra payment (`paymentId`).
+3. Login and sign-up limits R1 to R7 (settings above) in the Security section.
+4. New routes `POST /auth/password/forgot` and `POST /auth/password/reset` (public, CSRF-exempt
+   like login); new web pages `/forgot-password` and `/reset-password`.
+5. New collection `passwordResets` (userId, tokenHash, expiresAt, usedAt; TTL on `expiresAt`).
+6. New collection `trustedDevices` (userId, tokenHash, familyId, expiresAt, revokedAt; TTL on
+   `expiresAt`).
+7. Two TTL indexes added to the agreed list (sessions, holds, `DONE` jobs): neither collection holds
+   financial records.
+8. Two new email kinds: password reset and "password changed".
+9. A fifth browser run, `pnpm e2e:recovery` (forgot, the email, reset, signed in; a restricted
+   account recovered), added to the standard regression run.
+
+#### Build plan (one commit each, the full regression run after each)
+
+- **Step 6. Duplicate-payment records (MS-7, F1):** model, settle, refund job, webhooks, support
+  view, search, filter and retry, indexes, tests.
+- **Step 7. Login and sign-up limits (R1 to R4, R6, R7):** the progressive-restriction counter
+  (bounded, least-recently-used eviction), route wiring, settings, tests (spraying, distributed
+  guessing, shared IP, lockout abuse without the recovery parts).
+- **Step 8. Account recovery (R4's recovery path):** routes, `passwordResets`, email job, web pages,
+  `e2e:recovery`, the recovery and lockout-recovery tests.
+- **Step 9. Trusted devices (R5):** `trustedDevices`, issue, replace and revoke, the login lanes, the
+  misuse tests.
+- **Step 10. Docs and final report:** review log final status, spec marked built, Phase 9
+  completion report.

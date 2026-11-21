@@ -43,7 +43,7 @@ retention) is in "Reference" at the end.
 | SR-25 | Low      | HSTS over plain HTTP; `X-Frame-Options` disagreed with CSP  | Fixed (step 5)                    |
 | SR-26 | Low      | Inline styles allowed on every page                         | Fixed (step 5): order page only   |
 | SR-27 | Low      | A development-mode build kept the demo hint                 | Fixed (step 5)                    |
-| SR-28 | Low      | Login and sign-up budget shared behind one IP               | Unresolved: proposal for approval |
+| SR-28 | Low      | Login and sign-up budget shared behind one IP               | Unresolved: design for approval   |
 | PF-1  | High     | Payment lookups read whole collections                      | Fixed (step 3)                    |
 | PF-2  | Medium   | Paginated lists sorted in memory                            | Fixed (step 3; revised: PF-8)     |
 | PF-3  | Low      | Seat map sorted in memory                                   | Fixed (step 3)                    |
@@ -58,10 +58,11 @@ retention) is in "Reference" at the end.
 | MS-4  | Low      | Login limiter memory under a flood                          | Fixed (step 4)                    |
 | MS-5  | Low      | Records with no retention period                            | Fixed (step 5), as decided        |
 | MS-6  | Low      | Stored job errors could hold an email address               | Fixed (step 5)                    |
-| MS-7  | Medium   | Duplicate-payment refunds kept only in 90-day records       | Unresolved: proposal for approval |
+| MS-7  | Medium   | Duplicate-payment refunds kept only in 90-day records       | Unresolved: F1 agreed, not built  |
 
-Open for you: SR-28 (shared-IP login and sign-up limits) and MS-7 (duplicate-payment refunds), both
-with a proposal in `docs/decisions.md`. Open for Phase 10: SR-20. Before production operation: a
+Open for you: the final R1 to R7 design for SR-28 (shared-IP login and sign-up limits, with password
+reset as the recovery path), and the F1 build plan for MS-7 (duplicate-payment refunds); both in
+`docs/decisions.md`, "SR-28 and MS-7: decisions and the revised plan". Open for Phase 10: SR-20. Before production operation: a
 formal retention period for financial records (MS-5), and SR-21 reconsidered after live-mode testing.
 
 ## Steps 1 and 2: findings
@@ -736,7 +737,7 @@ Step 5 (`7adcfe6`) was approved on 2026-11-22 subject to four decisions; details
 | --- | -------------------------------------------- | ------------------------------------------------------- |
 | 1   | Risk-detection script stays blocked (SR-21)  | Recorded; already enforced by the policy and its tests  |
 | 2   | Financial records retained, no auto-deletion | Recorded and tested; found MS-7                         |
-| 3   | Shared-IP login and sign-up limits (SR-28)   | Assessed; adjustments proposed for approval; not built  |
+| 3   | Shared-IP login and sign-up limits (SR-28)   | Decided in part; final design for approval; not built   |
 | 4   | `processedWebhooks` design approved          | Verified; 4 tests added (unique, atomic, after a purge) |
 
 ### SR-28 (unresolved, proposal for approval): the login and sign-up budget is shared behind one IP
@@ -756,9 +757,17 @@ Step 5 (`7adcfe6`) was approved on 2026-11-22 subject to four decisions; details
   across IPs, and separate sign-up caps. Progressive blocks make it cheaper to keep someone else's
   account locked (today: 10 attempts a minute; then: about 4 an hour), which a known-device
   exemption removes.
-- **Status:** nothing changed until the proposal is approved.
+- **Decided 2026-11-22:** R1, R2, R3, R6 and R7 approved; R4 approved with modifications (no
+  permanent lockout, a bounded maximum, a reliable recovery path, no attacker-induced indefinite
+  lockouts); R5 rejected as a bypass, to be replaced by a trusted-device signal that never bypasses
+  account-wide limits, authentication, session revocation or server-side controls.
+- **Status:** the final R1 to R7 design (with password reset as R4's recovery path) awaits
+  approval: `docs/decisions.md`, "SR-28 and MS-7: decisions and the revised plan". Nothing has
+  changed in the code.
+- **Also found while designing:** there is no password reset today, so a user who forgets their
+  password cannot recover the account at all. R4's recovery path adds it.
 
-### MS-7 (unresolved, proposal for approval): refunds of duplicate payments are kept only in records deleted after 90 days
+### MS-7 (unresolved, F1 approved, plan for review): refunds of duplicate payments are kept only in records deleted after 90 days
 
 - **Severity:** Medium (financial records lost, against decision 2; no money at risk). **Area:**
   `payments.service.js` `settle`, `outbox.handlers.js` `refund`, `applyRefundWebhook`.
@@ -775,6 +784,15 @@ Step 5 (`7adcfe6`) was approved on 2026-11-22 subject to four decisions; details
   Razorpay's refunds for the payment before creating one).
 - **Proposal:** record extra payments and their refunds on the order (`docs/decisions.md`, "Step 5
   review", MS-7). Not built until approved: it changes the orders model in the spec.
+- **Decided 2026-11-22:** F1 approved, F2 rejected. The field-level design is in
+  `docs/decisions.md`, "SR-28 and MS-7: decisions and the revised plan" (build step 6).
+- **Two more consequences found while designing F1:**
+  - Support finds an order by a duplicate payment's id only through its refund job, which is
+    deleted after 90 days.
+  - A failed duplicate-payment refund cannot be retried from the support desk at all, because the
+    retry handles only the order's own refund.
+
+  F1 covers both: a search index on the extra payments, and a retry that accepts an extra payment.
 
 ## Reference: the final configuration (Phase 9, 2026-11-22)
 
