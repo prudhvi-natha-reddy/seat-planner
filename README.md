@@ -69,6 +69,10 @@ node apps/api/src/scripts/create-user.js admin@example.com a-long-password "Ada"
 
 ## Test / lint
 
+The standard regression run before calling a phase done: `pnpm lint`, `pnpm test`, then, with the
+app running, `pnpm e2e:realtime`, `pnpm e2e:purchase`, `pnpm e2e:gate` and `pnpm e2e:admin` (the last
+three use Razorpay's real test mode).
+
 ```bash
 pnpm test           # Vitest + Supertest + in-memory MongoDB replica set; Razorpay's API is mocked
 pnpm lint

@@ -549,28 +549,40 @@ step implemented them.
 | Analytics totals match the data               | `analytics.test.js` (hand-checked scenario and a randomised one against an independent count)                 |
 | Every admin action appears in the audit log   | `admin.test.js` counts the records after every action (and none for refused or failed ones); `pnpm e2e:admin` |
 
-### Spec changes for approval (made while building Phase 8)
+### Six further decisions (agreed 2026-11-21)
 
-These go beyond the 17 agreed decisions. They are built and tested, and marked _Proposed, Phase 8_
-in `PROJECT_SPEC.md` where they appear there. Approve, change or reject each one by number.
+Made while building Phase 8, beyond the 17 agreed decisions; approved on 2026-11-21, with the
+clarifications recorded under each one.
 
 1. **Stale-role refresh in the web client.** A 403 `FORBIDDEN` makes the client refresh the session
    once and replay the request, so a role changed by an admin takes effect at once instead of up to
    15 minutes later. Found by the end-to-end check: a newly approved organizer saw the organizer
    pages but got 403 from them. A genuine 403 is still a 403 after the one refresh.
+   _Agreed, clarified:_ exactly one refresh per forbidden response, never a loop (unit-tested), and
+   a retry must never repeat an action. Verified: every 403 `FORBIDDEN` is raised either by the role
+   middleware, before any handler runs, or inside the role-change transaction, which then aborts,
+   so a refused request has changed nothing and its replay cannot do anything twice.
 2. **Range of "tickets per buyer": 1 to 20** (default 6, as agreed). The decisions fixed the default
-   but not the range.
+   but not the range. _Agreed, clarified:_ validated in both the web form and the API (Zod schema and
+   Mongoose model), default 6.
 3. **Manual entry means pasting text from a QR reader app.** Tickets do not print their code as text
    (it is a credential: anyone who types it gets in, so Phase 7 kept it out of JSON and off the
    page), so manual entry helps when this page's camera cannot start, not when a buyer's screen is
-   damaged. The alternative would be printing the code under each QR image.
+   damaged. The alternative would be printing the code under each QR image. _Agreed, clarified:_ QR
+   credentials stay hidden as readable text; manual entry through an external QR reader is the
+   fallback; the server validates every code, whichever way it was entered.
 4. **Scan rate limit default: 120 per minute per staff member** (`RATE_LIMIT_SCANS_PER_STAFF`). The
    decisions said scans are rate-limited but not how much; a busy gate does about one every 2-3
-   seconds.
+   seconds. _Agreed, clarified:_ the limit counts unsuccessful scans as well as successful ones, so
+   forged codes cannot be tried freely. Verified: the limiter runs before the scan is decided (and
+   before input validation); a test uses up the limit with forged codes and then gets 429 for a
+   genuine ticket.
 5. **Applications:** a rejected applicant may apply again, and an account can read its own latest
-   application after approval (it is an organizer by then).
+   application after approval (it is an organizer by then). _Agreed._ Tested both: reapplying after
+   a rejection (still one pending application at a time), and an approved organizer reading theirs.
 6. **Two new end-to-end scripts** in the testing section: `pnpm e2e:gate` and `pnpm e2e:admin`, both
-   against Razorpay's real test mode like `pnpm e2e:purchase`.
+   against Razorpay's real test mode like `pnpm e2e:purchase`. _Agreed, clarified:_ both are part of
+   the standard regression run (spec, Testing; README).
 
 ### Known gaps after Phase 8
 
@@ -584,3 +596,19 @@ in `PROJECT_SPEC.md` where they appear there. Approve, change or reject each one
   retries it; nobody is notified beyond the Overview's "failed refunds" count (alerts: Phase 10
   metrics).
 - **Rate limits** (scans, holds, checkout, login) are per instance until Redis (Phase 10).
+
+**Phase 8 approved on 2026-11-21.**
+
+## Phase 9: agreed requirements (2026-11-21, before planning)
+
+- **Google and email/password, both for sign-up and login.** Requirements as agreed: Google sign-up
+  and login; email/password sign-up and login; secure linking of a Google account to an existing
+  account; existing roles and permissions preserved; every new Google registration is a buyer;
+  existing authentication keeps working with no regressions. The implementation plan (Google Cloud
+  Console setup, configuration, security checks, tests) is part of the Phase 9 plan, which needs
+  approval before any code.
+- **Demo accounts never in production.** Today nothing prevents it: `seed.js` creates
+  `admin@demo.test` and the other demo accounts, with the password published in the README,
+  against whatever database it is pointed at. The Phase 9 plan fixes this. It also conflicts with
+  the Deployment section's public demo event for recruiters, which must then work without demo
+  logins (proposal in the plan).
