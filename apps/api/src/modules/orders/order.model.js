@@ -96,6 +96,12 @@ orderSchema.index(
 );
 orderSchema.index({ eventId: 1, status: 1 });
 orderSchema.index({ userId: 1, createdAt: -1 });
+// Admin order list (newest first) and its refund-state filter ("show me failed refunds").
+orderSchema.index({ createdAt: -1 });
+orderSchema.index(
+  { "refund.status": 1, createdAt: -1 },
+  { partialFilterExpression: { "refund.status": { $type: "string" } } },
+);
 // The expiry sweeper's query: active orders past their hold time, oldest first.
 orderSchema.index({ status: 1, holdExpiresAt: 1 });
 

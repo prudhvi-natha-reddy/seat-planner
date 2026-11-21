@@ -19,7 +19,8 @@ const nowSec = () => Math.floor(Date.now() / 1000);
  * building, auth, error parsing and signature checks are all exercised. Test-only: the app itself has
  * no fake provider.
  */
-export function createRazorpayMock({ refundStatus = "processed" } = {}) {
+export function createRazorpayMock({ refundStatus: initialRefundStatus = "processed" } = {}) {
+  let refundStatus = initialRefundStatus;
   const orders = new Map();
   const payments = new Map();
   const refunds = new Map(); // paymentId -> refund[]
@@ -212,6 +213,11 @@ export function createRazorpayMock({ refundStatus = "processed" } = {}) {
     reset: () => {
       calls.length = 0;
       failures.length = 0;
+      refundStatus = initialRefundStatus;
+    },
+    /** What new refunds report: "processed" (instant) or "pending" (Razorpay still working on it). */
+    setRefundStatus: (status) => {
+      refundStatus = status;
     },
   };
 }

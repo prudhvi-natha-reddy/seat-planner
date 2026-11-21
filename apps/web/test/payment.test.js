@@ -83,7 +83,7 @@ describe("order status copy", () => {
   });
 
   it("explains a refund by its reason and status", () => {
-    const order = { status: "REFUNDED", refund: { reason: "SEATS_TAKEN", status: "PROCESSED" } };
+    const order = { status: "REFUNDED", refund: { reason: "SEATS_TAKEN", status: "SUCCEEDED" } };
     const [title, body] = orderHeadline(order);
     expect(title).toBe("Payment refunded");
     expect(body).toMatch(/after your hold had ended/);

@@ -11,4 +11,8 @@ const userSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+// Admin user list: filter by role, newest first.
+userSchema.index({ role: 1, createdAt: -1 });
+userSchema.index({ createdAt: -1 });
+
 export const User = mongoose.model("User", userSchema);

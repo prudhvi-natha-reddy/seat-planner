@@ -426,3 +426,41 @@ step implemented them.
   by mutation: a count-then-check version with no shared document issued 6 tickets against a limit
   of 4 in 3 of 3 runs. A first mutant that still wrote the counter unconditionally did not fail,
   which showed that the shared write, not the condition, is what serializes the transactions.
+
+### Step 5: admin API (applications, roles, support actions, audit, stats)
+
+- **Refund states** are now `PENDING` → `PROCESSING` → `SUCCEEDED`, or `FAILED` (replacing Phase 7's
+  `REQUESTED` / `PROCESSED`). `PENDING`: decided and queued in the outbox. `PROCESSING`: Razorpay
+  accepted it and is still working (its refund came back `pending`). `SUCCEEDED`: Razorpay reports it
+  processed. `FAILED`: Razorpay reports it failed, or the outbox gave up. Every update is conditional
+  on the states it may come from, so a late `refund.failed` never undoes a success. The only way
+  back is an admin retry (`FAILED` → `PENDING`). Phase 7 tests were updated to the new names and a
+  test for `PROCESSING` was added.
+- **Whole-order support refund** (`SUPPORT`), in one transaction: tickets cancelled (conditional on
+  `VALID`), the buyer's purchase count reduced, the order `REFUNDED` with refund `PENDING`, the
+  Razorpay refund and the email queued in the existing outbox, and the audit record. Refused if any
+  ticket was scanned. A gate scan racing it writes the same ticket documents, so one wins: either
+  the scan is `VALID` and the refund refused, or the refund lands and the scan says `INVALID` /
+  `CANCELLED` (tested over 6 rounds). Seats go back on sale and viewers are told after commit.
+- **No duplicate refunds**, three ways: an order can move `PAID` → `REFUNDED` only once (two admins
+  at once: one 200, one 409, tested); there is one refund job per payment (`dedupeKey`); and the
+  worker checks Razorpay's refunds for the payment before creating one. A retry re-queues the same
+  job, so a refund Razorpay already took is reused, not repeated (tested).
+- **Never zero admins.** Every transaction that grants or removes admin first writes one shared
+  `roleGuards` document, then checks that the acting admin is still an admin and that at least one
+  admin remains. Two admins demoting each other write different user documents, so without the
+  guard both would pass their checks and commit (write skew). With it, one conflicts and re-runs,
+  and is refused. Tested over 5 rounds; checked by mutation: without the guard write, both
+  demotions succeeded in 3 of 3 runs. Admins cannot change their own role.
+- **Staff are existing accounts promoted here**; admins never create accounts or handle passwords.
+  Demoting staff removes their event assignments in the same transaction. An organizer application
+  is approved only while the applicant is still a buyer, otherwise the whole decision rolls back.
+- **Search, filters and pagination** on users (email or name, role), applications (organization or
+  applicant, status), orders (order id, buyer email or name, Razorpay order or payment id, including
+  extra payments refunded as duplicates, status, refund state, event) and the audit log (action,
+  actor, target, date range). Page size at most 50, with a total for the pager. Search text is
+  regex-escaped. New indexes support the default sorts and the refund-state filter.
+- **Every admin action writes exactly one audit record** (tests count them after each action, and
+  check that refused or failed actions write none). Duplicate-payment refund jobs now carry their
+  order id, so they appear on the admin order page.
+- **Seed**: `admin@demo.test` (demo password) so the admin pages can be tried.

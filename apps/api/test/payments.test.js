@@ -614,7 +614,7 @@ describe("expiry vs payment", () => {
     expect(order.status).toBe("REFUNDED");
     expect(order.refund).toMatchObject({
       reason: "SEATS_TAKEN",
-      status: "REQUESTED",
+      status: "PENDING",
       providerPaymentId: payment.id,
       amountCents: a.order.totalCents,
     });
@@ -627,7 +627,7 @@ describe("expiry vs payment", () => {
     const refundCall = rzp.calls.find((x) => x.path === `/payments/${payment.id}/refund`);
     expect(refundCall.body).toMatchObject({ amount: a.order.totalCents, speed: "normal" });
     const after = await orderDoc(a.order._id);
-    expect(after.refund.status).toBe("PROCESSED");
+    expect(after.refund.status).toBe("SUCCEEDED");
     expect(after.refund.providerRefundId).toMatch(/^rfnd_/);
     expect(sent).toHaveLength(1);
     expect(sent[0].to).toBe(a.buyer.user.email);
@@ -748,7 +748,7 @@ describe("reconcile: payments we never heard about", () => {
     await runOutbox();
     expect((await orderDoc(a.order._id)).refund).toMatchObject({
       reason: "SEATS_TAKEN",
-      status: "PROCESSED",
+      status: "SUCCEEDED",
     });
   });
 
@@ -807,17 +807,34 @@ describe("refund webhooks", () => {
     status: "processed",
   });
 
-  it("refund.processed marks the refund PROCESSED; a later refund.failed cannot undo it", async () => {
+  it("refund.processed marks the refund SUCCEEDED; a later refund.failed cannot undo it", async () => {
     const { orderId, payment } = await refundedOrder();
     const processed = rzp.webhook("refund.processed", { refund: refundEntity(payment), payment });
     expect((await deliver(processed)).body.outcome).toBe("REFUND_PROCESSED");
     expect((await orderDoc(orderId)).refund).toMatchObject({
-      status: "PROCESSED",
+      status: "SUCCEEDED",
       providerRefundId: "rfnd_hook000000001",
     });
     const failed = rzp.webhook("refund.failed", { refund: refundEntity(payment), payment });
     await deliver(failed);
-    expect((await orderDoc(orderId)).refund.status).toBe("PROCESSED");
+    expect((await orderDoc(orderId)).refund.status).toBe("SUCCEEDED");
+  });
+
+  it("a refund Razorpay is still processing is PROCESSING until refund.processed arrives", async () => {
+    const { orderId, payment } = await refundedOrder();
+    expect((await orderDoc(orderId)).refund.status).toBe("PENDING");
+    rzp.setRefundStatus("pending");
+    await runOutbox();
+    const processing = (await orderDoc(orderId)).refund;
+    expect(processing.status).toBe("PROCESSING");
+    expect(processing.providerRefundId).toMatch(/^rfnd_/);
+    const done = rzp.webhook("refund.processed", {
+      refund: { ...refundEntity(payment), id: processing.providerRefundId },
+      payment,
+    });
+    expect((await deliver(done)).body.outcome).toBe("REFUND_PROCESSED");
+    expect((await orderDoc(orderId)).refund).toMatchObject({ status: "SUCCEEDED" });
+    expect(rzp.refunds.get(payment.id)).toHaveLength(1);
   });
 
   it("refund.failed marks a pending refund FAILED", async () => {

@@ -140,9 +140,18 @@ export const REFUND_REASONS = [
   "AMOUNT_MISMATCH",
   "EVENT_UNAVAILABLE",
   "PURCHASE_LIMIT", // the payment would have taken the buyer past the event's ticket limit
+  "SUPPORT", // an admin refunded a paid order (whole order, written reason in the audit log)
 ];
-/** REQUESTED: decided, queued or in progress at Razorpay. PROCESSED: money on its way back. */
-export const REFUND_STATUSES = ["REQUESTED", "PROCESSED", "FAILED"];
+/**
+ * A refund's life, forward only:
+ *   PENDING     decided and queued in the outbox, not yet at Razorpay
+ *   PROCESSING  Razorpay accepted it and is still processing it
+ *   SUCCEEDED   Razorpay reports it processed (money on its way back)
+ *   FAILED      Razorpay reports it failed, or the outbox ran out of retries
+ * PENDING -> PROCESSING -> SUCCEEDED, PENDING/PROCESSING -> FAILED. The only way back is an admin
+ * retry, FAILED -> PENDING. (A Razorpay "processed" report wins over FAILED: it is the truth.)
+ */
+export const REFUND_STATUSES = ["PENDING", "PROCESSING", "SUCCEEDED", "FAILED"];
 
 /** What Razorpay Checkout hands the browser after a successful payment (field names are theirs). */
 export const paymentVerifySchema = z.object({
@@ -199,3 +208,46 @@ export const scanHistoryQuerySchema = z.object({
 
 /** Sales are grouped into calendar days in this time zone (the platform sells in INR, to India). */
 export const ANALYTICS_TIMEZONE = "Asia/Kolkata";
+
+// ---- Admin pages and organizer applications (Phase 8) ----
+
+export const APPLICATION_STATUSES = ["PENDING", "APPROVED", "REJECTED"];
+export const applicationCreateSchema = z.object({
+  organization: z.string().trim().min(2).max(120),
+  message: z.string().trim().min(10, "Tell us a little more (at least 10 characters)").max(2000),
+});
+
+const page = {
+  page: z.coerce.number().int().min(1).max(10000).default(1),
+  limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(20),
+};
+const search = z.string().trim().max(120).optional();
+export const adminUsersQuerySchema = z.object({
+  ...page,
+  q: search,
+  role: z.enum(ROLES).optional(),
+});
+export const adminApplicationsQuerySchema = z.object({
+  ...page,
+  q: search,
+  status: z.enum(APPLICATION_STATUSES).optional(),
+});
+export const adminOrdersQuerySchema = z.object({
+  ...page,
+  /** An order id, a Razorpay order_/pay_ id, or a buyer's email. */
+  q: search,
+  status: z.enum(ORDER_STATUSES).optional(),
+  refundStatus: z.enum(REFUND_STATUSES).optional(),
+  eventId: objectId.optional(),
+});
+export const adminAuditQuerySchema = z.object({
+  ...page,
+  action: z.enum(AUDIT_ACTIONS).optional(),
+  actorId: objectId.optional(),
+  targetType: z.enum(AUDIT_TARGETS).optional(),
+  targetId: objectId.optional(),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+});
+export const roleChangeSchema = z.object({ role: z.enum(ROLES), reason: reasonSchema });
+export const adminActionSchema = z.object({ reason: reasonSchema });

@@ -14,6 +14,8 @@ import { createPaymentsService } from "./modules/payments/payments.service.js";
 import { createPaymentsRouter, createWebhookHandler } from "./modules/payments/payments.routes.js";
 import { createTicketsRouter } from "./modules/tickets/tickets.routes.js";
 import { createScanRouter } from "./modules/scan/scan.routes.js";
+import { createApplicationsRouter } from "./modules/applications/applications.routes.js";
+import { createAdminRouter } from "./modules/admin/admin.routes.js";
 import { createRateLimiter } from "./lib/rateLimiter.js";
 import { csrfProtection } from "./middleware/csrf.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
@@ -85,6 +87,8 @@ export function createApp({
   api.use(createPaymentsRouter({ env, payments, limiters }));
   api.use(createTicketsRouter({ env }));
   api.use(createScanRouter({ env, limiters }));
+  api.use(createApplicationsRouter({ env }));
+  api.use(createAdminRouter({ env }));
   app.use("/api/v1", api);
 
   app.use(notFound);

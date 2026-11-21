@@ -38,11 +38,17 @@ export function createOutboxHandlers({ razorpay, mailer, env, payments }) {
     if (!orderId) return;
     const mine = { _id: orderId, "refund.providerPaymentId": paymentId };
     await Order.updateOne(mine, { $set: { "refund.providerRefundId": created.id } });
-    // Only ever moves forward: a refund.processed webhook may already have got here first.
+    // Only ever moves forward: a refund webhook may already have got here first.
     if (created.status === "processed") {
       await Order.updateOne(
-        { ...mine, "refund.status": "REQUESTED" },
-        { $set: { "refund.status": "PROCESSED", "refund.processedAt": new Date() } },
+        { ...mine, "refund.status": { $in: ["PENDING", "PROCESSING"] } },
+        { $set: { "refund.status": "SUCCEEDED", "refund.processedAt": new Date() } },
+      );
+    } else if (created.status !== "failed") {
+      // Accepted, still in progress at Razorpay; refund.processed / refund.failed will follow.
+      await Order.updateOne(
+        { ...mine, "refund.status": "PENDING" },
+        { $set: { "refund.status": "PROCESSING" } },
       );
     }
   }
@@ -87,7 +93,7 @@ export function createOutboxHandlers({ razorpay, mailer, env, payments }) {
       {
         _id: job.payload.orderId,
         "refund.providerPaymentId": job.payload.paymentId,
-        "refund.status": "REQUESTED",
+        "refund.status": { $in: ["PENDING", "PROCESSING"] },
       },
       { $set: { "refund.status": "FAILED" } },
     );

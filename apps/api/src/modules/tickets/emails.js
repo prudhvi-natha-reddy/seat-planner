@@ -27,6 +27,7 @@ const REFUND_WHY = {
   EVENT_UNAVAILABLE: "The event is no longer on sale.",
   PURCHASE_LIMIT:
     "These tickets would have taken you past the limit of tickets one person can buy for this event.",
+  SUPPORT: "Our support team cancelled the booking, so your tickets are no longer valid.",
 };
 
 const layout = (title, inner) =>
@@ -78,17 +79,21 @@ export function refundEmail({ user, event, order, webUrl }) {
   const amount = formatCents(order.refund.amountCents);
   const why = REFUND_WHY[order.refund.reason] ?? "We could not complete your booking.";
   const orderUrl = `${webUrl}/orders/${order._id}`;
+  // A support refund cancels a booking that existed; the others are bookings that never completed.
+  const lead =
+    order.refund.reason === "SUPPORT"
+      ? `Your booking for ${event.title} was cancelled.`
+      : `We could not book your seats for ${event.title}.`;
   return {
     to: user.email,
     subject: oneLine(`Refund on its way: ${event.title}`),
     text:
-      `Hi ${user.name},\n\nWe could not book your seats for ${event.title}. ${why}\n\n` +
+      `Hi ${user.name},\n\n${lead} ${why}\n\n` +
       `We have refunded ${amount} to your original payment method. Refunds usually take 5-7 ` +
       `working days to appear.\n\nDetails: ${orderUrl}\n`,
     html: layout(
       "We refunded your payment",
-      `<p>Hi ${escapeHtml(user.name)}, we could not book your seats for ` +
-        `<b>${escapeHtml(event.title)}</b>. ${escapeHtml(why)}</p>` +
+      `<p>Hi ${escapeHtml(user.name)}. ${escapeHtml(lead)} ${escapeHtml(why)}</p>` +
         `<p>We have refunded <b>${escapeHtml(amount)}</b> to your original payment method. ` +
         `Refunds usually take 5-7 working days to appear.</p>` +
         `<p><a href="${escapeHtml(orderUrl)}">See the order</a></p>`,

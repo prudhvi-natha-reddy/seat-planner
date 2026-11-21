@@ -26,6 +26,11 @@ export const DEMO_STAFF = {
   password: "demo-password-123",
   name: "Demo Gate Staff",
 };
+export const DEMO_ADMIN = {
+  email: "admin@demo.test",
+  password: "demo-password-123",
+  name: "Demo Admin",
+};
 export const DEMO_EVENT_TITLE = "Demo Concert: Live at the Arena";
 
 const DAY = 86_400_000;
@@ -38,6 +43,7 @@ async function ensureUser({ email, password, name }, role) {
 
 export async function seedDemoEvent() {
   const organizer = await ensureUser(DEMO_ORGANIZER, "organizer");
+  await ensureUser(DEMO_ADMIN, "admin");
   const staff = await ensureUser(DEMO_STAFF, "staff");
 
   // Reset: remove any previous demo event and everything hanging off it.
@@ -101,7 +107,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const event = await seedDemoEvent();
   console.log(
     `Seeded "${event.title}" (${event._id}). Logins (password ${DEMO_ORGANIZER.password}): ` +
-      `organizer ${DEMO_ORGANIZER.email}, staff ${DEMO_STAFF.email}`,
+      `organizer ${DEMO_ORGANIZER.email}, staff ${DEMO_STAFF.email}, admin ${DEMO_ADMIN.email}`,
   );
   await disconnectDb();
 }

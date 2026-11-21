@@ -254,7 +254,7 @@ export function createPaymentsService({ razorpay, env }) {
           payment: paymentRecord(payment, now),
           refund: {
             reason,
-            status: "REQUESTED",
+            status: "PENDING",
             providerPaymentId: payment.id,
             amountCents: payment.amountCents,
             requestedAt: now,
@@ -379,7 +379,9 @@ export function createPaymentsService({ razorpay, env }) {
         await enqueue(session, {
           type: "refund",
           payload: {
-            orderId: null,
+            // Linked to the order for support (the refund handler only updates an order whose own
+            // refund is for this payment, so the PAID order itself is left alone).
+            orderId: String(orderId),
             paymentId: payment.id,
             amountCents: payment.amountCents,
             reason: "DUPLICATE_PAYMENT",
@@ -483,11 +485,13 @@ export function createPaymentsService({ razorpay, env }) {
         const mine = { "refund.providerPaymentId": refund.payment_id };
         const r = await Order.updateOne(
           // A late "failed" must not undo a refund already known to be processed.
-          processed ? mine : { ...mine, "refund.status": { $ne: "PROCESSED" } },
+          processed
+            ? { ...mine, "refund.status": { $ne: "SUCCEEDED" } }
+            : { ...mine, "refund.status": { $in: ["PENDING", "PROCESSING"] } },
           {
             $set: {
               "refund.providerRefundId": refund.id,
-              "refund.status": processed ? "PROCESSED" : "FAILED",
+              "refund.status": processed ? "SUCCEEDED" : "FAILED",
               ...(processed ? { "refund.processedAt": now } : {}),
             },
           },

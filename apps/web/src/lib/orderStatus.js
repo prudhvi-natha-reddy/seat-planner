@@ -10,11 +10,13 @@ const REFUND_REASON = {
   PURCHASE_LIMIT:
     "These tickets would have taken you past the limit one person can buy for this event, so " +
     "we refunded them.",
+  SUPPORT: "Our support team cancelled this booking and refunded your payment in full.",
 };
 
 const REFUND_STATUS = {
-  REQUESTED: "Refund on its way. Razorpay is processing it.",
-  PROCESSED: "Refund sent. It usually shows up in 5-7 working days.",
+  PENDING: "Refund requested. We are sending it to Razorpay.",
+  PROCESSING: "Refund on its way. Razorpay is processing it.",
+  SUCCEEDED: "Refund sent. It usually shows up in 5-7 working days.",
   FAILED: "The refund did not go through. Our team has been alerted and will sort it out.",
 };
 

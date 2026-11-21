@@ -272,14 +272,18 @@ export async function acquireHold({ user, event, seatIds, idempotencyKey, now = 
  * Razorpay's checkout without paying). If a payment still lands afterwards, the late-payment rules
  * apply (re-acquire or refund). Anything else is a 409.
  */
-export async function releaseHold(order, now = new Date()) {
+export async function releaseHold(order, now = new Date(), { alsoInTransaction } = {}) {
   const freed = await withTransaction(async (session) => {
     const r = await Order.updateOne(
       { _id: order._id, status: { $in: ACTIVE_HOLD_STATUSES } },
       { $set: { status: "CANCELLED" } },
       { session },
     );
-    return r.modifiedCount ? dropHolds(session, order, now) : null;
+    if (!r.modifiedCount) return null;
+    const seats = await dropHolds(session, order, now);
+    // An admin release records its audit entry here, so the release and its record are atomic.
+    await alsoInTransaction?.(session);
+    return seats;
   });
   if (freed === null) {
     throw new AppError(409, "ORDER_NOT_PENDING", "This order is no longer on hold");
