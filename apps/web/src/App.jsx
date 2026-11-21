@@ -10,6 +10,7 @@ import { MyTickets } from "./pages/MyTickets.jsx";
 import { NotFound } from "./pages/NotFound.jsx";
 import { OrganizerHome } from "./pages/organizer/OrganizerHome.jsx";
 import { EventEditor } from "./pages/organizer/EventEditor.jsx";
+import { Analytics } from "./pages/organizer/Analytics.jsx";
 import { StaffHome } from "./pages/StaffHome.jsx";
 import { Skeleton } from "./components/ui.jsx";
 
@@ -41,6 +42,7 @@ export default function App() {
         <Route path="organizer" element={organizerOnly(<OrganizerHome />)} />
         <Route path="organizer/events/new" element={organizerOnly(<EventEditor />)} />
         <Route path="organizer/events/:id" element={organizerOnly(<EventEditor />)} />
+        <Route path="organizer/events/:id/analytics" element={organizerOnly(<Analytics />)} />
         <Route path="staff" element={staffOnly(<StaffHome />)} />
         <Route
           path="staff/events/:id/scan"

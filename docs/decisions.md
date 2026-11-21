@@ -488,3 +488,25 @@ step implemented them.
   shows), enter the code: VALID with the seat; again: ALREADY_USED; an edited code: INVALID; recent
   scans lists all three. The script signs the ticket id with the dev `TICKET_QR_SECRET` itself,
   which is exactly what the QR image contains.
+
+### Step 7: analytics page and the purchase-limit setting (web)
+
+- **`/organizer/events/:id/analytics`**, linked from each published event on "Your events": revenue,
+  tickets sold, occupancy and seats on hold as headline figures; revenue per IST day as a
+  single-series bar chart (quiet days filled with zeros, since a gap is information; hover or
+  keyboard focus shows the day's revenue, tickets and orders; "Show as table" swaps in the same
+  numbers); and a per-tier table with a sold / held / available bar for each tier.
+- **No chart library.** The bars are a few lines of SVG. The chart is drawn at its container's real
+  width (`ResizeObserver`), so 11 px labels stay 11 px on a phone; a fixed `viewBox` scaled down to
+  390 px had shrunk them to about 5 px (caught in a phone screenshot).
+- **Colours were validated, not eyeballed** (the dataviz palette checker, on the paper surface):
+  sold `#1f7a4d`, held `#b07a06`, available as the neutral track. Lightness, chroma, contrast and
+  normal-vision separation pass; colour-blind separation of sold/held is 7.8, in the band that is
+  allowed only with a second encoding, so "held" also carries the seat map's diagonal hatching, and
+  every number is also in a table.
+- **Small shares are not rounded away**: 2 of 2,000 seats shows "<1%", not "0%", and 1,999 of
+  2,000 shows ">99%", not "100%".
+- **"Tickets per buyer"** (1-20, default 6) is a stepper on the event's details step, validated in
+  the form with the same bounds as the API. A buyer whose hold is refused for the limit is told how
+  many more they can hold; organizer, staff and admin accounts trying to hold seats are told only
+  buyer accounts can book.

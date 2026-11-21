@@ -46,6 +46,14 @@ function OrganizerEventCard({ event, index }) {
           </span>
         </div>
       </Link>
+      {event.status !== "draft" && (
+        <Link
+          to={`/organizer/events/${event._id}/analytics`}
+          className="mt-2 inline-flex items-center gap-1.5 px-1 text-sm font-bold underline"
+        >
+          Sales & analytics <IconArrowRight size={16} />
+        </Link>
+      )}
     </li>
   );
 }

@@ -27,6 +27,23 @@ function HoldError({ error }) {
       </Notice>
     );
   }
+  if (error.code === "PURCHASE_LIMIT") {
+    return (
+      <Notice tone="warning" title="Ticket limit for this show">
+        {error.message}{" "}
+        {e?.remaining > 0
+          ? `You can hold ${e.remaining} more.`
+          : "You have reached it, so no more can be held."}
+      </Notice>
+    );
+  }
+  if (error.code === "FORBIDDEN") {
+    return (
+      <Notice tone="warning" title="Only buyer accounts can book">
+        Organizer, staff and admin accounts cannot hold seats. Use a buyer account to buy tickets.
+      </Notice>
+    );
+  }
   if (error.code === "RATE_LIMITED") {
     return (
       <Notice tone="warning" title="Slow down a little">

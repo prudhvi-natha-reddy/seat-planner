@@ -1,6 +1,14 @@
 import { useMemo, useState } from "react";
 import { useSaveEvent } from "../../../api/organizer.js";
-import { ErrorBox, Field, Notice, StepCard, invalidProps } from "../../../components/ui.jsx";
+import { PURCHASE_LIMIT } from "@ticketing/shared";
+import {
+  ErrorBox,
+  Field,
+  Notice,
+  NumberStepper,
+  StepCard,
+  invalidProps,
+} from "../../../components/ui.jsx";
 import { IconArrowRight } from "../../../components/icons.jsx";
 import { eventToForm, fromLocalInput, validateDetails } from "../../../lib/forms.js";
 
@@ -31,6 +39,7 @@ export function DetailsStep({ event, onCreated, onNext }) {
       startsAt: fromLocalInput(form.startsAt),
       salesOpenAt: fromLocalInput(form.salesOpenAt),
       salesCloseAt: fromLocalInput(form.salesCloseAt),
+      maxTicketsPerBuyer: form.maxTicketsPerBuyer,
     };
     save.mutate(body, {
       onSuccess: ({ event: saved }) => {
@@ -92,6 +101,23 @@ export function DetailsStep({ event, onCreated, onNext }) {
           </Field>
         </div>
         <p className="label-caps">Times are in your time zone ({TIME_ZONE}).</p>
+        <div className="max-w-xs">
+          <Field
+            id="ev-maxTickets"
+            label="Tickets per buyer"
+            hint="The most one person can buy for this show, across all their orders. Can be changed later."
+            error={errorFor("maxTicketsPerBuyer")}
+          >
+            <NumberStepper
+              id="ev-maxTickets"
+              label="tickets per buyer"
+              value={form.maxTicketsPerBuyer}
+              min={PURCHASE_LIMIT.MIN}
+              max={PURCHASE_LIMIT.MAX}
+              onChange={(v) => setForm((f) => ({ ...f, maxTicketsPerBuyer: v }))}
+            />
+          </Field>
+        </div>
 
         {save.error && <ErrorBox error={save.error} />}
         {event && save.isSuccess && !dirty && <Notice tone="info">Saved.</Notice>}

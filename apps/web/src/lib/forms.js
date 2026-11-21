@@ -1,4 +1,4 @@
-import { generateSeats } from "@ticketing/shared";
+import { generateSeats, PURCHASE_LIMIT } from "@ticketing/shared";
 
 /**
  * Pure helpers behind the organizer forms (unit-tested). Times: <input type="datetime-local"> works
@@ -43,6 +43,7 @@ export const EMPTY_DETAILS = {
   startsAt: "",
   salesOpenAt: "",
   salesCloseAt: "",
+  maxTicketsPerBuyer: PURCHASE_LIMIT.DEFAULT,
 };
 
 export function eventToForm(event) {
@@ -54,6 +55,7 @@ export function eventToForm(event) {
     startsAt: toLocalInput(event.startsAt),
     salesOpenAt: toLocalInput(event.salesOpenAt),
     salesCloseAt: toLocalInput(event.salesCloseAt),
+    maxTicketsPerBuyer: event.maxTicketsPerBuyer ?? PURCHASE_LIMIT.DEFAULT,
   };
 }
 
@@ -71,6 +73,10 @@ export function validateDetails(f) {
   if (!starts) e.startsAt = "When does the show start?";
   if (!opens) e.salesOpenAt = "When do sales open?";
   if (!closes) e.salesCloseAt = "When do sales close?";
+  const limit = f.maxTicketsPerBuyer;
+  if (!Number.isInteger(limit) || limit < PURCHASE_LIMIT.MIN || limit > PURCHASE_LIMIT.MAX) {
+    e.maxTicketsPerBuyer = `Between ${PURCHASE_LIMIT.MIN} and ${PURCHASE_LIMIT.MAX} tickets.`;
+  }
   if (opens && closes && !(opens < closes)) e.salesCloseAt = "Sales must close after they open.";
   else if (closes && starts && !(closes <= starts)) {
     e.salesCloseAt = "Sales must close before the show starts.";

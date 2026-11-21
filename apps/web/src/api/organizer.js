@@ -99,3 +99,11 @@ export function useUnassignStaff(eventId) {
     onSuccess: () => qc.invalidateQueries({ queryKey: orgKeys.staff(eventId) }),
   });
 }
+
+/** Totals, sales by IST day and per-section occupancy and revenue (owner only). */
+export const useEventAnalytics = (eventId) =>
+  useQuery({
+    queryKey: ["event-analytics", eventId],
+    queryFn: () => get(`/events/${eventId}/analytics`),
+    enabled: !!eventId,
+  });

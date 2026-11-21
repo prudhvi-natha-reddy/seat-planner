@@ -327,3 +327,13 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* "On hold" texture for analytics bars: the same diagonal hatching held seats use on the seat map,
+   so held never depends on colour alone. */
+.hatch-held {
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgb(255 255 255 / 0.55) 0 2px,
+    transparent 2px 5px
+  );
+}
