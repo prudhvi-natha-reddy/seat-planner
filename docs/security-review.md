@@ -43,7 +43,7 @@ retention) is in "Reference" at the end.
 | SR-25 | Low      | HSTS over plain HTTP; `X-Frame-Options` disagreed with CSP  | Fixed (step 5)                    |
 | SR-26 | Low      | Inline styles allowed on every page                         | Fixed (step 5): order page only   |
 | SR-27 | Low      | A development-mode build kept the demo hint                 | Fixed (step 5)                    |
-| SR-28 | Low      | Login and sign-up budget shared behind one IP               | Unresolved: design for approval   |
+| SR-28 | Low      | Login and sign-up budget shared behind one IP               | Unresolved: agreed, steps 7 to 9  |
 | PF-1  | High     | Payment lookups read whole collections                      | Fixed (step 3)                    |
 | PF-2  | Medium   | Paginated lists sorted in memory                            | Fixed (step 3; revised: PF-8)     |
 | PF-3  | Low      | Seat map sorted in memory                                   | Fixed (step 3)                    |
@@ -58,12 +58,12 @@ retention) is in "Reference" at the end.
 | MS-4  | Low      | Login limiter memory under a flood                          | Fixed (step 4)                    |
 | MS-5  | Low      | Records with no retention period                            | Fixed (step 5), as decided        |
 | MS-6  | Low      | Stored job errors could hold an email address               | Fixed (step 5)                    |
-| MS-7  | Medium   | Duplicate-payment refunds kept only in 90-day records       | Unresolved: F1 agreed, not built  |
+| MS-7  | Medium   | Duplicate-payment refunds kept only in 90-day records       | Fixed (step 6)                    |
 
-Open for you: the final R1 to R7 design for SR-28 (shared-IP login and sign-up limits, with password
-reset as the recovery path), and the F1 build plan for MS-7 (duplicate-payment refunds); both in
-`docs/decisions.md`, "SR-28 and MS-7: decisions and the revised plan". Open for Phase 10: SR-20. Before production operation: a
-formal retention period for financial records (MS-5), and SR-21 reconsidered after live-mode testing.
+Being built: SR-28 (the agreed R1 to R7 design, with password reset as the recovery path), in steps 7
+to 9 (`docs/decisions.md`). MS-7 was fixed in step 6. Open for Phase 10: SR-20. Before production
+operation: a formal retention period for financial records (MS-5), and SR-21 reconsidered after
+live-mode testing.
 
 ## Steps 1 and 2: findings
 
@@ -761,13 +761,13 @@ Step 5 (`7adcfe6`) was approved on 2026-11-22 subject to four decisions; details
   permanent lockout, a bounded maximum, a reliable recovery path, no attacker-induced indefinite
   lockouts); R5 rejected as a bypass, to be replaced by a trusted-device signal that never bypasses
   account-wide limits, authentication, session revocation or server-side controls.
-- **Status:** the final R1 to R7 design (with password reset as R4's recovery path) awaits
-  approval: `docs/decisions.md`, "SR-28 and MS-7: decisions and the revised plan". Nothing has
-  changed in the code.
+- **Status:** the final R1 to R7 design (with password reset as R4's recovery path) was agreed on
+  2026-11-22 with implementation conditions (`docs/decisions.md`, "Final design approved, with
+  implementation conditions"). Being built in steps 7 to 9.
 - **Also found while designing:** there is no password reset today, so a user who forgets their
   password cannot recover the account at all. R4's recovery path adds it.
 
-### MS-7 (unresolved, F1 approved, plan for review): refunds of duplicate payments are kept only in records deleted after 90 days
+### MS-7 (fixed in step 6): refunds of duplicate payments were kept only in records deleted after 90 days
 
 - **Severity:** Medium (financial records lost, against decision 2; no money at risk). **Area:**
   `payments.service.js` `settle`, `outbox.handlers.js` `refund`, `applyRefundWebhook`.
@@ -793,6 +793,21 @@ Step 5 (`7adcfe6`) was approved on 2026-11-22 subject to four decisions; details
     retry handles only the order's own refund.
 
   F1 covers both: a search index on the extra payments, and a retry that accepts an extra payment.
+
+- **Remediation (step 6):** each extra payment and its refund are recorded on the order
+  (`extraPayments`), in the settlement's transaction:
+  - Razorpay payment and refund ids, amounts, states and times, linked to the payment the order
+    kept.
+  - One entry per payment: the settle update's `$ne` guard within an order (a unique multikey index
+    does not cover that), and a unique partial index across orders.
+  - A recorded payment is never queued for a refund again. Refund states are forward only, as for
+    the order's own refund.
+  - Support search, filter, count and retry cover extra payments.
+
+  Analytics and the order's own refund are unchanged.
+
+- **Regression tests:** `extraPayments.test.js` (15), the `queryPlans.test.js` flow and index
+  check; 13 mutations, all caught (`docs/decisions.md`, step 6).
 
 ## Reference: the final configuration (Phase 9, 2026-11-22)
 

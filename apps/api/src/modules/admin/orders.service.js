@@ -23,8 +23,9 @@ async function searchFilter(q) {
   if (/^[a-f\d]{24}$/i.test(q)) return { _id: q };
   if (/^order_[A-Za-z0-9]+$/.test(q)) return { providerOrderId: onStringIndex(q) };
   if (/^pay_[A-Za-z0-9]+$/.test(q)) {
-    // The order's own payment, the payment it refunded, or an extra payment refunded as a duplicate.
-    // A payment has at most one refund job, keyed `refund:<payment id>` (the unique dedupe index).
+    // The order's own payment, the payment it refunded, or an extra payment refunded as a duplicate
+    // (recorded on the order since MS-7; older ones only through their refund job, keyed
+    // `refund:<payment id>`, until it is deleted after 90 days).
     const jobs = await OutboxJob.find(
       { dedupeKey: onStringIndex(`refund:${q}`) },
       { payload: 1 },
@@ -36,6 +37,7 @@ async function searchFilter(q) {
       $or: [
         { "payment.providerPaymentId": q },
         { "refund.providerPaymentId": onStringIndex(q) },
+        { "extraPayments.providerPaymentId": q },
         { _id: { $in: linked } },
       ],
     };
@@ -48,13 +50,21 @@ async function searchFilter(q) {
   return { userId: { $in: users.map((u) => u._id) } };
 }
 
+/** An order whose own refund, or an extra payment's refund (MS-7), is in this state. */
+export const refundStateFilter = (state) => ({
+  $or: [{ "refund.status": state }, { "extraPayments.refund.status": state }],
+});
+
 export async function searchOrders({ q, status, refundStatus, eventId, page, limit }) {
-  const filter = {
-    ...(q ? await searchFilter(q) : {}),
-    ...(status ? { status } : {}),
-    ...(refundStatus ? { "refund.status": refundStatus } : {}),
-    ...(eventId ? { eventId } : {}),
-  };
+  const parts = [
+    q ? await searchFilter(q) : {},
+    status ? { status } : {},
+    refundStatus ? refundStateFilter(refundStatus) : {},
+    eventId ? { eventId } : {},
+  ].filter((p) => Object.keys(p).length > 0);
+  // Two $or clauses (a payment-id search and a refund state) cannot share one object.
+  const filter =
+    parts.filter((p) => "$or" in p).length > 1 ? { $and: parts } : Object.assign({}, ...parts);
   const result = await paginate(Order, filter, {
     page,
     limit,
@@ -66,6 +76,7 @@ export async function searchOrders({ q, status, refundStatus, eventId, page, lim
       totalCents: 1,
       status: 1,
       refund: 1,
+      "extraPayments.refund.status": 1,
       createdAt: 1,
     },
   });
@@ -84,6 +95,10 @@ export async function searchOrders({ q, status, refundStatus, eventId, page, lim
       seats: o.items.length,
       createdAt: o.createdAt,
       refund: o.refund ? { status: o.refund.status, reason: o.refund.reason } : null,
+      // The refund state of each extra payment (the buyer paid twice); absent for orders paid once.
+      ...(o.extraPayments?.length
+        ? { extraRefunds: o.extraPayments.map((p) => p.refund.status) }
+        : {}),
       buyer: u.has(String(o.userId))
         ? { name: u.get(String(o.userId)).name, email: u.get(String(o.userId)).email }
         : null,
@@ -286,25 +301,54 @@ export async function adminRefundOrder(admin, id, { reason }) {
   return Order.findById(id).lean();
 }
 
+const refundNotFailed = () =>
+  new AppError(409, "REFUND_NOT_FAILED", "Only a failed refund can be retried");
+
 /**
- * Support: try a FAILED refund again. Re-queues the same outbox job (same dedupeKey), so there is
- * still exactly one refund job per payment; the worker checks Razorpay's refunds before creating one.
+ * Support: try a FAILED refund again: the order's own (no `paymentId`, or its own refund's payment),
+ * or the refund of one of its extra payments (MS-7). Re-queues the same outbox job (same dedupeKey),
+ * so there is still exactly one refund job per payment; the worker checks Razorpay's refunds before
+ * creating one. One audit record either way.
  */
-export async function adminRetryRefund(admin, id, { reason }) {
+export async function adminRetryRefund(admin, id, { reason, paymentId: requested }) {
   objectIdOr404(id, "Order not found");
   return withTransaction(async (session) => {
     const now = new Date();
     const order = await Order.findById(id, null, { session }).lean();
     if (!order) throw notFound();
-    if (order.status !== "REFUNDED" || order.refund?.status !== "FAILED") {
-      throw new AppError(409, "REFUND_NOT_FAILED", "Only a failed refund can be retried");
+    const ownRefund = !requested || requested === order.refund?.providerPaymentId;
+    const extra = ownRefund
+      ? null
+      : (order.extraPayments ?? []).find((p) => p.providerPaymentId === requested);
+    if (!ownRefund && !extra) throw new AppError(404, "NOT_FOUND", "No such payment on this order");
+
+    let target;
+    if (extra) {
+      if (extra.refund.status !== "FAILED") throw refundNotFailed();
+      const pid = extra.providerPaymentId;
+      const r = await Order.updateOne(
+        {
+          _id: order._id,
+          extraPayments: { $elemMatch: { providerPaymentId: pid, "refund.status": "FAILED" } },
+        },
+        { $set: { "extraPayments.$[p].refund.status": "PENDING" } },
+        { session, arrayFilters: [{ "p.providerPaymentId": pid, "p.refund.status": "FAILED" }] },
+      );
+      if (r.modifiedCount !== 1) throw refundNotFailed();
+      target = { paymentId: pid, amountCents: extra.refund.amountCents, why: extra.refund.reason };
+    } else {
+      if (order.status !== "REFUNDED" || order.refund?.status !== "FAILED") {
+        throw refundNotFailed();
+      }
+      await Order.updateOne(
+        { _id: order._id, "refund.status": "FAILED" },
+        { $set: { "refund.status": "PENDING" } },
+        { session },
+      );
+      const { providerPaymentId, amountCents, reason: why } = order.refund;
+      target = { paymentId: providerPaymentId, amountCents, why };
     }
-    const { providerPaymentId: paymentId, amountCents } = order.refund;
-    await Order.updateOne(
-      { _id: order._id, "refund.status": "FAILED" },
-      { $set: { "refund.status": "PENDING" } },
-      { session },
-    );
+    const { paymentId, amountCents } = target;
     const dedupeKey = `refund:${paymentId}`;
     const job = await OutboxJob.findOne(
       { dedupeKey: onStringIndex(dedupeKey) },
@@ -324,7 +368,7 @@ export async function adminRetryRefund(admin, id, { reason }) {
           orderId: String(order._id),
           paymentId,
           amountCents,
-          reason: order.refund.reason,
+          reason: target.why,
         },
         dedupeKey,
       });
@@ -335,7 +379,11 @@ export async function adminRetryRefund(admin, id, { reason }) {
       targetType: "order",
       targetId: order._id,
       reason,
-      details: { paymentId, previousError: job?.lastError ?? null },
+      details: {
+        paymentId,
+        previousError: job?.lastError ?? null,
+        ...(extra ? { extraPayment: true } : {}),
+      },
       at: now,
     });
     return Order.findById(id, null, { session }).lean();

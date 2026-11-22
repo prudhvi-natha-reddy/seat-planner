@@ -6,6 +6,7 @@ import {
   adminAuditQuerySchema,
   roleChangeSchema,
   adminActionSchema,
+  adminRefundRetrySchema,
 } from "@ticketing/shared";
 import { authenticate } from "../../middleware/auth.js";
 import { requireAdmin } from "../../middleware/requireAdmin.js";
@@ -95,7 +96,7 @@ export function createAdminRouter({ env }) {
   );
   router.post(
     "/admin/orders/:id/refund/retry",
-    validate(adminActionSchema),
+    validate(adminRefundRetrySchema),
     wrap(async (req, res) =>
       res.json({ order: await adminRetryRefund(req.admin, req.params.id, req.body) }),
     ),

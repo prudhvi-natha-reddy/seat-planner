@@ -39,7 +39,7 @@ export function describeAudit(entry) {
     case "ORDER_REFUNDED":
       return `${d.tickets ?? "?"} ticket${d.tickets === 1 ? "" : "s"} cancelled, payment ${d.paymentId ?? ""} refunded`.trim();
     case "REFUND_RETRIED":
-      return `Retried refund of ${d.paymentId ?? "payment"}${d.previousError ? ` (was: ${d.previousError})` : ""}`;
+      return `Retried refund of ${d.extraPayment ? "extra payment " : ""}${d.paymentId ?? "payment"}${d.previousError ? ` (was: ${d.previousError})` : ""}`;
     default:
       return entry.action;
   }

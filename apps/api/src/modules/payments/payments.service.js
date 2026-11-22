@@ -66,6 +66,25 @@ const paymentRecord = (payment, now) => ({
   capturedAt: now,
 });
 
+/** An extra payment on an order that is already settled (MS-7), with the refund decided for it. */
+const extraPaymentRecord = (payment, settledPaymentId, now) => ({
+  providerPaymentId: payment.id,
+  settledPaymentId,
+  amountCents: payment.amountCents,
+  currency: payment.currency ?? null,
+  method: payment.method,
+  capturedAt: now,
+  detectedAt: now,
+  refund: {
+    reason: "DUPLICATE_PAYMENT",
+    status: "PENDING",
+    providerRefundId: null,
+    amountCents: payment.amountCents,
+    requestedAt: now,
+    processedAt: null,
+  },
+});
+
 /**
  * Checkout, payment confirmation and webhooks. Razorpay is the only provider.
  *
@@ -379,19 +398,34 @@ export function createPaymentsService({ razorpay, env }) {
         result = { outcome: `ALREADY_${order.status}`, sold: [], freed: [] };
       } else {
         // Settled by a different payment (the buyer somehow paid twice): never keep the extra money.
-        logger.warn({ orderId: String(orderId), paymentId: payment.id }, "second payment refunded");
-        await enqueue(session, {
-          type: "refund",
-          payload: {
-            // Linked to the order for support (the refund handler only updates an order whose own
-            // refund is for this payment, so the PAID order itself is left alone).
-            orderId: String(orderId),
-            paymentId: payment.id,
-            amountCents: payment.amountCents,
-            reason: "DUPLICATE_PAYMENT",
-          },
-          dedupeKey: `refund:${payment.id}`,
-        });
+        // Recorded on the order, once (MS-7): the `$ne` guard is what keeps one entry per payment
+        // within this order (a unique multikey index only separates documents), and a concurrent
+        // settle of the same payment write-conflicts, retries and then finds it recorded. Only a
+        // newly recorded payment queues a refund, so neither a later webhook, the callback, nor a
+        // retry after its job has been deleted (90 days) can queue a second one.
+        const recorded = await Order.updateOne(
+          { _id: orderId, "extraPayments.providerPaymentId": { $ne: payment.id } },
+          { $push: { extraPayments: extraPaymentRecord(payment, settledBy, now) } },
+          { session },
+        );
+        if (recorded.modifiedCount === 1) {
+          logger.warn(
+            { orderId: String(orderId), paymentId: payment.id },
+            "second payment refunded",
+          );
+          await enqueue(session, {
+            type: "refund",
+            payload: {
+              // The refund handler updates this payment's entry in the order's extraPayments; the
+              // order's own payment, status and refund are left alone.
+              orderId: String(orderId),
+              paymentId: payment.id,
+              amountCents: payment.amountCents,
+              reason: "DUPLICATE_PAYMENT",
+            },
+            dedupeKey: `refund:${payment.id}`,
+          });
+        }
         result = { outcome: "DUPLICATE_PAYMENT_REFUNDED", sold: [], freed: [] };
       }
     } else {
@@ -485,6 +519,36 @@ export function createPaymentsService({ razorpay, env }) {
     if (stillRunning) throw new Error(`a payment for ${providerOrderId} is still in progress`);
   }
 
+  /**
+   * A refund webhook for an extra payment's refund: updates that entry of the order's
+   * extraPayments, only forward (a late "failed" never undoes "processed"). Returns whether one
+   * matched. The plain equality on the payment id reads the extra-payment index; $elemMatch and the
+   * array filter pick the same entry, in the state that allows the change.
+   */
+  async function applyExtraRefund(session, refund, processed, now) {
+    const paymentId = String(refund.payment_id); // a value, never an operator
+    const allowed = processed ? { $ne: "SUCCEEDED" } : { $in: ["PENDING", "PROCESSING"] };
+    const set = (field, value) => [`extraPayments.$[p].refund.${field}`, value];
+    const r = await Order.updateOne(
+      {
+        "extraPayments.providerPaymentId": paymentId,
+        extraPayments: { $elemMatch: { providerPaymentId: paymentId, "refund.status": allowed } },
+      },
+      {
+        $set: Object.fromEntries([
+          set("providerRefundId", String(refund.id)),
+          set("status", processed ? "SUCCEEDED" : "FAILED"),
+          ...(processed ? [set("processedAt", now)] : []),
+        ]),
+      },
+      {
+        session,
+        arrayFilters: [{ "p.providerPaymentId": paymentId, "p.refund.status": allowed }],
+      },
+    );
+    return r.matchedCount > 0;
+  }
+
   async function applyRefundWebhook(refund, webhook) {
     if (!refund?.id || !refund.payment_id) return recordOnly(webhook, null, "IGNORED");
     const processed = webhook.event === "refund.processed";
@@ -507,7 +571,9 @@ export function createPaymentsService({ razorpay, env }) {
           },
           { session },
         );
-        const result = !r.matchedCount
+        // Not an order's own refund: the refund of an extra payment (MS-7), same forward-only rule.
+        const matched = r.matchedCount || (await applyExtraRefund(session, refund, processed, now));
+        const result = !matched
           ? "UNKNOWN_ORDER"
           : processed
             ? "REFUND_PROCESSED"

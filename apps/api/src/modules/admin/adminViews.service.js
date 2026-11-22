@@ -6,6 +6,7 @@ import { Ticket } from "../tickets/ticket.model.js";
 import { OrganizerApplication } from "../applications/organizerApplication.model.js";
 import { paginate } from "../../lib/paginate.js";
 import { AuditLog } from "./auditLog.model.js";
+import { refundStateFilter } from "./orders.service.js";
 
 /**
  * How many documents have each value of `field`, values with none left out. One count per known
@@ -33,7 +34,8 @@ export async function platformStats() {
       // collection, since the query names no indexed field.
       Ticket.countDocuments({ isLive: true }).hint("uniq_live_ticket_per_seat"),
       OrganizerApplication.countDocuments({ status: "PENDING" }),
-      Order.countDocuments({ "refund.status": "FAILED" }),
+      // Orders with a failed refund: their own, or an extra payment's (MS-7).
+      Order.countDocuments(refundStateFilter("FAILED")),
     ]);
   return {
     usersByRole: users,

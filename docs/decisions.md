@@ -1307,3 +1307,134 @@ still being checked. (Per instance until Phase 10's Redis does the same atomical
   misuse tests.
 - **Step 10. Docs and final report:** review log final status, spec marked built, Phase 9
   completion report.
+
+### Final design approved, with implementation conditions (2026-11-22)
+
+Approved on 2026-11-22: the final R1 to R7 design, all nine spec changes, and automatic sign-in after
+a successful password reset. Steps 6 to 10 go ahead one at a time (step 6 first), one commit each,
+with the full regression run and the relevant mutation checks after each step. Approved Phase 7 and
+Phase 8 behaviour is preserved, unrelated functionality is not changed, no secrets are committed,
+and nothing of Phase 10 is started. The conditions, as given, and where each is met:
+
+1. **Atomic rate-limit counters (step 7; trusted devices in step 9).**
+   - Count attempts atomically before password verification, so concurrent requests cannot exceed
+     the intended limits.
+   - Define precisely which successful logins clear R3 and R4; a successful trusted-device login
+     clears the appropriate account-wide count.
+   - Concurrency tests for simultaneous authentication attempts.
+
+   **Definition, to be built:**
+   - R3 (per account and IP; per account and device for a trusted browser) is cleared only by a
+     successful password login to that account from that same IP, or that same trusted browser.
+   - R4 (per account) is cleared by any successful password login to the account, from any IP or
+     trusted browser, and by a completed password reset.
+   - Nothing else clears either count: not sign-up, refresh, logout, a forgot-password request, or a
+     successful login to another account from the same IP.
+   - R1 and R2 are per-IP windows that a success does not clear. A success takes back only its own
+     provisional R2 failure.
+
+2. **Trusted-device lifecycle (step 9).**
+   - 30-day fixed expiry, at most 10 devices per account.
+   - Rotation is per device: a successful login from a trusted browser replaces only the token that
+     browser presented, and every other device's token is untouched. A login from an untrusted
+     browser adds a device, and the eleventh revokes the oldest.
+   - Each credential is bound to the account and to the session it was issued with, and is revoked
+     when that session is ended as stolen.
+   - Expiry (and revocation) is checked in the application's own lookup. The TTL index only cleans
+     up.
+   - Never bypasses password verification, R1, R2, R4's trusted-device threshold or session
+     revocation.
+3. **Password recovery (step 8).**
+   - Cryptographically random, single-use tokens; only their hashes are stored; expiry checked
+     explicitly in the application.
+   - The token is consumed atomically with the password update: one transaction consumes it,
+     changes the password, ends every session and revokes every trusted device. The new session is
+     created only after that commit, then the "password changed" email is sent.
+   - Tokens stay out of logs, analytics, query parameters and Referer headers: they are read from
+     the URL fragment and submitted in a POST body.
+   - Forgot-password answers are generic, with 3 an hour per email enforced.
+   - Email delivery is protected from reset-request abuse.
+   - Automatic sign-in after a reset: approved.
+4. **Duplicate-payment records (step 6, built):**
+   - F1 with `orders.extraPayments`, recorded transactionally.
+   - No duplicate payment ids across orders or within one order, without relying only on a unique
+     multikey index inside an array.
+   - A recorded extra payment is never queued for a refund again.
+   - Idempotent across webhook deliveries and refund retries.
+   - Support search, filtering and retry.
+   - Analytics and the original order's refund unchanged.
+5. **Testing:**
+   - concurrent rate-limit tests;
+   - password spraying, distributed guessing and shared-IP users;
+   - trusted-device theft, expiry, rotation and revocation;
+   - password-reset replay, expiry, enumeration resistance and session revocation;
+   - duplicate-payment refund retries and webhook duplication;
+   - `pnpm e2e:recovery` in the standard regression run (step 8).
+
+### Step 6: duplicate-payment records (MS-7, F1)
+
+- **Recorded on the order, in the settlement's transaction.** When a settled (PAID or REFUNDED)
+  order gets another captured payment, `settle` pushes an `extraPayments` entry:
+  - the Razorpay payment id, `settledPaymentId` (the payment the order kept), the amount,
+    currency, method name, `capturedAt` and `detectedAt`;
+  - its refund: `DUPLICATE_PAYMENT`, state, Razorpay refund id, amount, `requestedAt`,
+    `processedAt`.
+
+  The refund job is queued in the same transaction. The order's own payment, status, refund and
+  tickets are not touched, and the outcome stays `DUPLICATE_PAYMENT_REFUNDED`.
+
+- **One entry per payment, within an order and across orders:**
+  - Within an order, the push's filter is `"extraPayments.providerPaymentId": { $ne: id }`. A
+    unique multikey index cannot do this: its constraint is between documents, and a test shows it
+    accepting a repeat inside one order. Concurrent settlements of one payment write-conflict, and
+    the retry finds the entry.
+  - Across orders: a unique partial index, `uniq_extra_payment`.
+- **Never queued twice.** The refund job is queued only when the push actually added the entry.
+  After the job and the summaries are deleted (90 days), a replayed callback or a new webhook for
+  the payment queues nothing. The worker's check of Razorpay's refunds stays as the last guard.
+- **Refund states** follow the job (Razorpay's refund id; `PROCESSING` or `SUCCEEDED`), the
+  `refund.processed` and `refund.failed` webhooks (now recorded as `REFUND_PROCESSED` or
+  `REFUND_FAILED`, no longer `UNKNOWN_ORDER`), and the out-of-retries hook (`FAILED`), forward only,
+  as for an order's own refund. The webhook update is in the webhook's transaction.
+- **Support:**
+  - Search by an extra payment's id reads the new index. The old route through the refund job stays
+    for duplicates recorded before this step.
+  - The refund-state filter and the failed-refund count include extra payments. The two `$or`
+    clauses of a payment-id search with a refund state are combined with `$and`.
+  - List items carry `extraRefunds` only when an order has extra payments, so other items are
+    unchanged.
+  - The order page shows the extra payments.
+  - `POST /admin/orders/:id/refund/retry` takes an optional `paymentId` to retry a failed extra
+    refund. It re-queues the same job (or one with the same dedupe key if the job is gone) and
+    writes one audit record (`extraPayment: true`). A retry is refused (409) unless the refund is
+    `FAILED`, and the state change is guarded, so two admins at once give one retry and one 409. A
+    payment that is not on the order gets 404. Without `paymentId` the order's own refund rule is
+    unchanged.
+- **Unchanged:** analytics and platform revenue (the order's own payment only); buyer emails; the
+  order's own refund; every existing test, unmodified.
+- **Test infrastructure:** the Razorpay mock counted failed refunds towards the amount already
+  refunded, which Razorpay does not do, so a retry after a failed refund was refused. It now
+  matches Razorpay.
+- **Tests:** `extraPayments.test.js` (15):
+  - two webhooks, a repeated delivery and the callback at once; five simultaneous settlements;
+  - the multikey limitation; cross-order uniqueness and the index definition;
+  - every refund state, including a late failure that cannot undo a success and the
+    out-of-retries hook;
+  - the record and replays after jobs and summaries are deleted;
+  - search, filter, count and the order page;
+  - retry: once, twice at once, after the job is gone, the wrong payment, the own-refund rule;
+  - analytics and revenue unchanged.
+
+  Also `queryPlans.test.js` (the flow now includes an extra payment, its failed refund, support's
+  search, filter, count and retry, plus a check that the new indexes are read), and the web audit
+  wording.
+
+- **Mutation check:** 13 safeguards removed in turn, all caught:
+  - the `$ne` guard; queuing only when newly recorded; the record itself;
+  - the webhook update; its forward-only rule;
+  - the job's update; the out-of-retries hook;
+  - search; filter; count;
+  - retry by `paymentId`; the retry's state checks;
+  - the index's uniqueness.
+- **No backfill:** nothing has run in production. In development databases, duplicates recorded
+  before this step stay findable through their jobs until those age out.

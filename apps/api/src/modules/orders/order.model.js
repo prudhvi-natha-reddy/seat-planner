@@ -4,6 +4,7 @@ import {
   ACTIVE_HOLD_STATUSES,
   REFUND_REASONS,
   REFUND_STATUSES,
+  EXTRA_PAYMENT_REFUND_REASONS,
 } from "@ticketing/shared";
 
 const itemSchema = new mongoose.Schema(
@@ -40,6 +41,42 @@ const refundSchema = new mongoose.Schema(
   { _id: false },
 );
 
+/** The refund of an extra payment: the same states as the order's own refund, forward only. */
+const extraRefundSchema = new mongoose.Schema(
+  {
+    reason: { type: String, enum: EXTRA_PAYMENT_REFUND_REASONS, required: true },
+    status: { type: String, enum: REFUND_STATUSES, required: true },
+    providerRefundId: { type: String, default: null },
+    amountCents: { type: Number, required: true },
+    requestedAt: { type: Date, required: true },
+    processedAt: { type: Date, default: null },
+  },
+  { _id: false },
+);
+
+/**
+ * A captured payment the order did not keep (the buyer paid twice), and its refund (MS-7). Kept with
+ * the order, a financial record, so it outlives the refund job and the webhook summaries (both
+ * deleted after 90 days). Only Razorpay ids, amounts, the method name and times: no card, VPA, bank
+ * or contact details.
+ */
+const extraPaymentSchema = new mongoose.Schema(
+  {
+    providerPaymentId: { type: String, required: true },
+    /** The payment the order kept (or refunded): links original, duplicate and refund. */
+    settledPaymentId: { type: String, required: true },
+    amountCents: { type: Number, required: true },
+    currency: { type: String, default: null },
+    method: { type: String, default: null },
+    /** When we confirmed the capture (as `payment.capturedAt`). */
+    capturedAt: { type: Date, required: true },
+    /** When it was recognised as an extra payment and its refund decided. */
+    detectedAt: { type: Date, required: true },
+    refund: { type: extraRefundSchema, required: true },
+  },
+  { _id: false },
+);
+
 const orderSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
@@ -54,6 +91,8 @@ const orderSchema = new mongoose.Schema(
     providerOrderId: { type: String },
     payment: { type: paymentSchema, default: undefined },
     refund: { type: refundSchema, default: undefined },
+    // Absent (not empty) on orders paid once, so they stay out of the extra-payment indexes.
+    extraPayments: { type: [extraPaymentSchema], default: undefined },
   },
   { timestamps: true },
 );
@@ -115,5 +154,22 @@ orderSchema.index(
 orderSchema.index({ status: 1, createdAt: -1, _id: -1 });
 // The expiry sweeper's query: active orders past their hold time, oldest first.
 orderSchema.index({ status: 1, holdExpiresAt: 1 });
+// Extra payments (MS-7): refund jobs, refund webhooks and support search find the order by the
+// extra payment's id. Unique ACROSS orders. Within one order a unique multikey index does not stop
+// a repeated value (the constraint is between documents), so the settle update guards that itself
+// (`$ne` on the payment id, in its transaction).
+orderSchema.index(
+  { "extraPayments.providerPaymentId": 1 },
+  {
+    unique: true,
+    partialFilterExpression: { "extraPayments.providerPaymentId": { $exists: true } },
+    name: "uniq_extra_payment",
+  },
+);
+// Support's refund-state filter and the failed-refund count include extra payments' refunds.
+orderSchema.index(
+  { "extraPayments.refund.status": 1, createdAt: -1, _id: -1 },
+  { partialFilterExpression: { "extraPayments.refund.status": { $exists: true } } },
+);
 
 export const Order = mongoose.model("Order", orderSchema);

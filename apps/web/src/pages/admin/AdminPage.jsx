@@ -358,6 +358,11 @@ function Orders({ params, set }) {
                   {o.refund && (
                     <span className="block text-xs">{REFUND_STATE_LABELS[o.refund.status]}</span>
                   )}
+                  {o.extraRefunds?.map((s, i) => (
+                    <span key={i} className="block text-xs">
+                      Extra payment: {REFUND_STATE_LABELS[s]}
+                    </span>
+                  ))}
                 </span>
               </Link>
             </li>

@@ -27,6 +27,12 @@ describe("admin helpers", () => {
         details: { paymentId: "pay_X", previousError: "timeout" },
       }),
     ).toBe("Retried refund of pay_X (was: timeout)");
+    expect(
+      describeAudit({
+        action: "REFUND_RETRIED",
+        details: { paymentId: "pay_Y", previousError: null, extraPayment: true },
+      }),
+    ).toBe("Retried refund of extra payment pay_Y");
     expect(describeAudit({ action: "HOLD_RELEASED", details: { seats: 2 } })).toBe(
       "2 seats released",
     );

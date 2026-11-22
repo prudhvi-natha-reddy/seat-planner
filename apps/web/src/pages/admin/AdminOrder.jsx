@@ -41,6 +41,7 @@ export function AdminOrder() {
   const { order, buyer, event, tickets, webhooks, jobs, audit } = data;
   const holding = order.status === "PENDING" || order.status === "PAYMENT_IN_PROGRESS";
   const scanned = tickets.some((t) => t.status === "USED");
+  const extraPayments = order.extraPayments ?? [];
 
   return (
     <div className="space-y-5">
@@ -85,6 +86,23 @@ export function AdminOrder() {
             onSubmit={(reason) => act.mutateAsync({ action: "refund/retry", reason })}
           />
         )}
+        {extraPayments
+          .filter((p) => p.refund.status === "FAILED")
+          .map((p) => (
+            <ReasonAction
+              key={p.providerPaymentId}
+              label={`Retry the refund of ${p.providerPaymentId}`}
+              tone="primary"
+              warning={`The extra payment of ${formatCents(p.amountCents)} is refunded through Razorpay. If Razorpay already made this refund, that one is reused: never two.`}
+              onSubmit={(reason) =>
+                act.mutateAsync({
+                  action: "refund/retry",
+                  reason,
+                  paymentId: p.providerPaymentId,
+                })
+              }
+            />
+          ))}
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
@@ -106,6 +124,28 @@ export function AdminOrder() {
             </>
           )}
         </Section>
+
+        {extraPayments.length > 0 && (
+          <Section title={`Extra payments (${extraPayments.length})`}>
+            <p className="text-ink-muted">
+              The buyer paid more than once. The order kept {extraPayments[0].settledPaymentId};
+              each extra payment is refunded in full.
+            </p>
+            {extraPayments.map((p) => (
+              <div key={p.providerPaymentId} className="border-t border-ink/10 pt-1">
+                <Row label="Payment">
+                  {p.providerPaymentId} · {formatCents(p.amountCents)} · {p.method ?? ""}
+                </Row>
+                <Row label="Recorded">{when(p.detectedAt)}</Row>
+                <Row label="Refund">
+                  {p.refund.reason} · {REFUND_STATE_LABELS[p.refund.status]}
+                </Row>
+                <Row label="Razorpay refund">{p.refund.providerRefundId ?? "-"}</Row>
+                {p.refund.processedAt && <Row label="Refunded">{when(p.refund.processedAt)}</Row>}
+              </div>
+            ))}
+          </Section>
+        )}
 
         <Section title={`Tickets (${tickets.length})`}>
           {tickets.length === 0 && <p className="text-ink-muted">No tickets were issued.</p>}

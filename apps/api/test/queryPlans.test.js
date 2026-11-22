@@ -203,6 +203,19 @@ describe("index design (agreed clarifications 7 and 9)", () => {
       ),
     ).toBe(true);
   });
+
+  it("extra payments (MS-7): refund webhooks read their unique index; support's refund filter reads its list index in order", () => {
+    expect(
+      usedBy("orders", "uniq_extra_payment").some(
+        (p) => typeof p.q.filter?.["extraPayments.providerPaymentId"] === "string",
+      ),
+    ).toBe(true);
+    expect(
+      usedBy("orders", "extraPayments.refund.status_1_createdAt_-1__id_-1").some(
+        (p) => p.q.sort && "_id" in p.q.sort,
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("superseded indexes", () => {
@@ -369,6 +382,35 @@ async function everyFlow() {
   const rw = rzp.webhook("refund.processed", { refund, payment: p3 });
   await request(app).post(`${P}/webhooks/razorpay`).set(rw.headers).send(rw.body);
   await api("get", `/admin/orders/${h3.body.order._id}`, admin.headers);
+
+  // An extra payment on the first buyer's paid order (MS-7): recorded on the order, its refund made,
+  // reported failed, found, filtered and counted by support, and retried.
+  rzp.setRefundStatus("pending");
+  const extra = rzp.pay(co.body.checkout.providerOrderId);
+  const xd = rzp.webhook("payment.captured", { payment: extra });
+  await request(app).post(`${P}/webhooks/razorpay`).set(xd.headers).send(xd.body);
+  await runOutboxOnce({ handlers, onFailed });
+  rzp.refunds.get(extra.id)[0].status = "failed";
+  const xr = rzp.webhook("refund.failed", {
+    refund: { ...rzp.refunds.get(extra.id)[0] },
+    payment: extra,
+  });
+  await request(app).post(`${P}/webhooks/razorpay`).set(xr.headers).send(xr.body);
+  for (const path of [
+    `/admin/orders?q=${extra.id}`,
+    "/admin/orders?refundStatus=FAILED",
+    `/admin/orders?q=${extra.id}&refundStatus=FAILED`,
+    "/admin/stats",
+    `/admin/orders/${h2.body.order._id}`,
+  ]) {
+    await api("get", path, admin.headers);
+  }
+  await api("post", `/admin/orders/${h2.body.order._id}/refund/retry`, admin.headers).send({
+    reason: "Bank fixed the account",
+    paymentId: extra.id,
+  });
+  rzp.setRefundStatus("processed");
+  await runOutboxOnce({ handlers, onFailed });
   await api("get", `/admin/audit?actorId=${admin.user._id}`, admin.headers);
 
   // Retention: the purge of webhook summaries past 90 days (here, none are that old).

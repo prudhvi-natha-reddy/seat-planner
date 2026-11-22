@@ -103,7 +103,8 @@ export function createRazorpayMock({ refundStatus: initialRefundStatus = "proces
         return error(400, "BAD_REQUEST_ERROR", "Payment is not captured");
       }
       const list = refunds.get(payment.id) ?? [];
-      const refunded = list.reduce((n, r) => n + r.amount, 0);
+      // As at Razorpay: a failed refund returned nothing, so it does not count against the payment.
+      const refunded = list.filter((r) => r.status !== "failed").reduce((n, r) => n + r.amount, 0);
       if (refunded + body.amount > payment.amount) {
         return error(
           400,

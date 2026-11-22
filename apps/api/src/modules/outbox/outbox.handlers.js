@@ -8,6 +8,25 @@ import { describeTickets, qrPayloadFor } from "../tickets/tickets.service.js";
 import { ticketsEmail, refundEmail } from "../tickets/emails.js";
 import { PermanentJobError } from "./outbox.js";
 
+/** Updates one extra payment's refund on its order (MS-7), only from the given states. */
+const updateExtraRefund = (orderId, paymentId, fromStates, set) =>
+  Order.updateOne(
+    { _id: orderId, "extraPayments.providerPaymentId": paymentId },
+    {
+      $set: Object.fromEntries(
+        Object.entries(set).map(([k, v]) => [`extraPayments.$[p].refund.${k}`, v]),
+      ),
+    },
+    {
+      arrayFilters: [
+        {
+          "p.providerPaymentId": paymentId,
+          ...(fromStates ? { "p.refund.status": { $in: fromStates } } : {}),
+        },
+      ],
+    },
+  );
+
 /**
  * What each outbox job type does.
  * @param {{ razorpay: ReturnType<import("../payments/razorpay.js").createRazorpay>,
@@ -36,6 +55,19 @@ export function createOutboxHandlers({ razorpay, mailer, env, payments }) {
       }));
 
     if (!orderId) return;
+    if (reason === "DUPLICATE_PAYMENT") {
+      // An extra payment's refund: its entry in the order's extraPayments, same forward-only states.
+      await updateExtraRefund(orderId, paymentId, null, { providerRefundId: created.id });
+      if (created.status === "processed") {
+        await updateExtraRefund(orderId, paymentId, ["PENDING", "PROCESSING"], {
+          status: "SUCCEEDED",
+          processedAt: new Date(),
+        });
+      } else if (created.status !== "failed") {
+        await updateExtraRefund(orderId, paymentId, ["PENDING"], { status: "PROCESSING" });
+      }
+      return;
+    }
     const mine = { _id: orderId, "refund.providerPaymentId": paymentId };
     await Order.updateOne(mine, { $set: { "refund.providerRefundId": created.id } });
     // Only ever moves forward: a refund webhook may already have got here first.
@@ -89,6 +121,17 @@ export function createOutboxHandlers({ razorpay, mailer, env, payments }) {
   /** A refund that kept failing is shown as FAILED on the order, for a human to sort out. */
   async function onFailed(job) {
     if (job.type !== "refund" || !job.payload.orderId) return;
+    if (job.payload.reason === "DUPLICATE_PAYMENT") {
+      await updateExtraRefund(
+        job.payload.orderId,
+        job.payload.paymentId,
+        ["PENDING", "PROCESSING"],
+        {
+          status: "FAILED",
+        },
+      );
+      return;
+    }
     await Order.updateOne(
       {
         _id: job.payload.orderId,

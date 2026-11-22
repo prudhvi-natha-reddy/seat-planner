@@ -152,6 +152,12 @@ export const REFUND_REASONS = [
  * retry, FAILED -> PENDING. (A Razorpay "processed" report wins over FAILED: it is the truth.)
  */
 export const REFUND_STATUSES = ["PENDING", "PROCESSING", "SUCCEEDED", "FAILED"];
+/**
+ * Why an extra payment on an order (the buyer paid twice) is refunded. Recorded with the payment on
+ * the order (`extraPayments`), not as the order's own refund: the order keeps the payment that
+ * settled it. Same refund states as above.
+ */
+export const EXTRA_PAYMENT_REFUND_REASONS = ["DUPLICATE_PAYMENT"];
 
 /** What Razorpay Checkout hands the browser after a successful payment (field names are theirs). */
 export const paymentVerifySchema = z.object({
@@ -251,3 +257,11 @@ export const adminAuditQuerySchema = z.object({
 });
 export const roleChangeSchema = z.object({ role: z.enum(ROLES), reason: reasonSchema });
 export const adminActionSchema = z.object({ reason: reasonSchema });
+/** Retry a failed refund: the order's own (no paymentId), or one of its extra payments' refunds. */
+export const adminRefundRetrySchema = z.object({
+  reason: reasonSchema,
+  paymentId: z
+    .string()
+    .regex(/^pay_[A-Za-z0-9]{1,40}$/)
+    .optional(),
+});

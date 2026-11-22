@@ -37,8 +37,11 @@ export const useDecideApplication = () =>
   useAdminMutation(({ id, approve, reason }) =>
     post(`/admin/applications/${id}/${approve ? "approve" : "reject"}`, { reason }),
   );
+/** `paymentId` (refund/retry only): retry an extra payment's refund instead of the order's own. */
 export const useOrderAction = (orderId) =>
-  useAdminMutation(({ action, reason }) => post(`/admin/orders/${orderId}/${action}`, { reason }));
+  useAdminMutation(({ action, reason, paymentId }) =>
+    post(`/admin/orders/${orderId}/${action}`, { reason, ...(paymentId ? { paymentId } : {}) }),
+  );
 
 // ---- "Apply to organize" (buyers) ----
 const myAppKey = ["my-organizer-application"];
