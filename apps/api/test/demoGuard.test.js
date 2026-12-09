@@ -33,7 +33,7 @@ async function withNodeEnv(value, fn) {
     process.env.NODE_ENV = before;
   }
 }
-const account = async (email, role = "buyer", password = "correct-horse-battery") =>
+const account = async (email, role = "user", password = "correct-horse-battery") =>
   User.create({ email, name: "Someone", role, passwordHash: await argon2.hash(password) });
 
 describe("demo emails are matched normalized and case-insensitively", () => {
@@ -187,7 +187,7 @@ describe("create-user never makes an elevated account with a public or weak pass
       production: true,
     };
     expect(newAccountProblem({ ...base, role: "organizer" })).toBeNull();
-    for (const role of ["organizer", "staff", "admin"]) {
+    for (const role of ["organizer", "admin"]) {
       expect(newAccountProblem({ ...base, role, password: PUBLIC_DEMO_PASSWORD })).toMatch(
         /public demo/,
       );
@@ -198,7 +198,7 @@ describe("create-user never makes an elevated account with a public or weak pass
     );
     // Outside production a demo address is fine (that is how the local demo works).
     expect(
-      newAccountProblem({ ...base, production: false, role: "buyer", email: "x@demo.test" }),
+      newAccountProblem({ ...base, production: false, role: "user", email: "x@demo.test" }),
     ).toBeNull();
   });
 });

@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { toQuery, describeAudit, pagerText, reasonError, ACTION_LABELS } from "../src/lib/admin.js";
+import {
+  toQuery,
+  describeAudit,
+  pagerText,
+  reasonError,
+  roleLabel,
+  roleChangeWarning,
+  ACTION_LABELS,
+} from "../src/lib/admin.js";
 import { AUDIT_ACTIONS } from "@ticketing/shared";
 
 describe("admin helpers", () => {
@@ -15,9 +23,25 @@ describe("admin helpers", () => {
     expect(
       describeAudit({
         action: "ROLE_CHANGED",
+        details: { email: "a@b.c", from: "user", to: "organizer", removedAssignments: 2 },
+      }),
+    ).toBe("a@b.c: user → organizer (removed from 2 event staff lists)");
+    // A row written before the U1 role migration keeps its old role names; they are labelled.
+    expect(
+      describeAudit({
+        action: "ROLE_CHANGED",
         details: { email: "a@b.c", from: "staff", to: "buyer", removedAssignments: 2 },
       }),
-    ).toBe("a@b.c: staff → buyer (removed from 2 event staff lists)");
+    ).toBe("a@b.c: staff (now user) → buyer (now user) (removed from 2 event staff lists)");
+    expect(
+      describeAudit({
+        action: "APPLICATION_APPROVED",
+        details: { organization: "Hall Co", from: "user", to: "organizer", removedAssignments: 1 },
+      }),
+    ).toBe("Hall Co: now an organizer (removed from 1 event staff list)");
+    expect(
+      describeAudit({ action: "APPLICATION_APPROVED", details: { organization: "Hall Co" } }),
+    ).toBe("Hall Co: now an organizer");
     expect(
       describeAudit({ action: "ORDER_REFUNDED", details: { tickets: 1, paymentId: "pay_X" } }),
     ).toBe("1 ticket cancelled, payment pay_X refunded");
@@ -45,5 +69,22 @@ describe("admin helpers", () => {
     expect(reasonError("  ")).toMatch(/audit log/);
     expect(reasonError("ok")).toMatch(/audit log/);
     expect(reasonError("Asked by phone")).toBeNull();
+  });
+});
+
+describe("roles in the admin pages (Upgrade U1)", () => {
+  it("labels legacy role names with the role they became", () => {
+    expect(roleLabel("buyer")).toBe("buyer (now user)");
+    expect(roleLabel("staff")).toBe("staff (now user)");
+    for (const role of ["user", "organizer", "admin"]) expect(roleLabel(role)).toBe(role);
+  });
+
+  it("warns that leaving the user role removes gate access (D4), and about granting admin", () => {
+    expect(roleChangeWarning("user", "organizer")).toMatch(/removed from every event's staff list/);
+    expect(roleChangeWarning("organizer", "user")).toBeUndefined();
+    const both = roleChangeWarning("user", "admin");
+    expect(both).toMatch(/staff list/);
+    expect(both).toMatch(/Admins can change anyone's role/);
+    expect(roleChangeWarning("organizer", "admin")).not.toMatch(/staff list/);
   });
 });

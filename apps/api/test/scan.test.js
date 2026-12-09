@@ -12,6 +12,9 @@ import {
 } from "./helpers.js";
 import { Ticket } from "../src/modules/tickets/ticket.model.js";
 import { ScanLog } from "../src/modules/scan/scanLog.model.js";
+import { Event } from "../src/modules/events/event.model.js";
+import { User } from "../src/modules/auth/user.model.js";
+import { EventStaff } from "../src/modules/staff/eventStaff.model.js";
 import { qrPayloadFor } from "../src/modules/tickets/tickets.service.js";
 import { signTicketPayload } from "../src/lib/hmac.js";
 
@@ -32,9 +35,9 @@ const scan = (staff, eventId, payload, target) =>
 /** A published event, a staff member on its list, and live tickets on its first `n` seats. */
 async function gate(n = 1) {
   const ev = await createPublishedEvent(app);
-  const staff = await userWithAuth("staff");
+  const staff = await userWithAuth("user");
   await assign(ev, staff);
-  const buyer = await userWithAuth("buyer");
+  const buyer = await userWithAuth("user");
   const tickets = [];
   for (const seatId of ev.seatIds.slice(0, n)) {
     tickets.push(
@@ -87,7 +90,7 @@ describe("scanning a ticket", () => {
 
   it("ten simultaneous scans of one ticket: exactly one VALID, every scan logged", async () => {
     const g = await gate();
-    const other = await userWithAuth("staff");
+    const other = await userWithAuth("user");
     await assign(g, other); // two gates, same ticket, same moment
     const results = await Promise.all(
       Array.from({ length: 10 }, (_, i) =>
@@ -104,13 +107,23 @@ describe("scanning a ticket", () => {
     expect(await ScanLog.countDocuments({ result: "VALID" })).toBe(1);
   });
 
-  it("an unassigned staff member gets WRONG_EVENT and the ticket stays valid", async () => {
+  it("gate staff of another event get WRONG_EVENT (logged) and the ticket stays valid", async () => {
     const g = await gate();
-    const stranger = await userWithAuth("staff");
-    const res = await scan(stranger, g.eventId, g.qr(g.tickets[0]));
+    const elsewhere = await gate(0); // its staff member works a different event
+    const res = await scan(elsewhere.staff, g.eventId, g.qr(g.tickets[0]));
     expect(res.body).toEqual({ result: "WRONG_EVENT", reason: "NOT_ASSIGNED", ticket: null });
     expect((await ticketDoc(g.tickets[0]._id)).status).toBe("VALID");
     expect(await ScanLog.countDocuments({ result: "WRONG_EVENT" })).toBe(1);
+  });
+
+  it("a user with no gate assignment is refused with 403 and nothing is logged (D5)", async () => {
+    const g = await gate();
+    const stranger = await userWithAuth("user");
+    const res = await scan(stranger, g.eventId, g.qr(g.tickets[0]));
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe("FORBIDDEN");
+    expect((await ticketDoc(g.tickets[0]._id)).status).toBe("VALID");
+    expect(await ScanLog.countDocuments()).toBe(0);
   });
 
   it("a ticket for another event is WRONG_EVENT, even for staff working both events", async () => {
@@ -163,9 +176,9 @@ describe("scanning a ticket", () => {
     expect((await ticketDoc(g.tickets[1]._id)).status).toBe("CANCELLED");
   });
 
-  it("only staff may scan; bad input is a 400", async () => {
+  it("only gate staff may scan; bad input is a 400", async () => {
     const g = await gate();
-    for (const role of ["buyer", "organizer", "admin"]) {
+    for (const role of ["user", "organizer", "admin"]) {
       const res = await scan(await userWithAuth(role), g.eventId, g.qr(g.tickets[0]));
       expect(res.status).toBe(403);
     }
@@ -238,6 +251,96 @@ describe("scan history", () => {
 
     expect((await api("get", "/me/scans", other.staff.headers)).body.scans).toHaveLength(1);
     expect((await api("get", "/me/scans?limit=999", g.staff.headers)).status).toBe(400);
-    expect((await api("get", "/me/scans", (await userWithAuth("buyer")).headers)).status).toBe(403);
+    expect((await api("get", "/me/scans", (await userWithAuth("user")).headers)).status).toBe(403);
+  });
+});
+
+describe("event-specific gate access (Upgrade U1: D1, D2, D5)", () => {
+  const me = (who) => api("get", "/me", who.headers);
+  const myGates = (who) => api("get", "/me/assignments", who.headers);
+
+  it("GET /me says how many events the account can work the gate for", async () => {
+    const g = await gate(0);
+    const second = await gate(0);
+    await assign(second, g.staff);
+    expect((await me(g.staff)).body.user).toMatchObject({ role: "user", gate: { events: 2 } });
+    expect((await me(await userWithAuth("user"))).body.user.gate).toEqual({ events: 0 });
+    expect((await me(g.org)).body.user.gate).toEqual({ events: 0 });
+  });
+
+  it("a removed assignment stops working at once, on the next request", async () => {
+    const g = await gate(2);
+    expect((await scan(g.staff, g.eventId, g.qr(g.tickets[0]))).body.result).toBe("VALID");
+    const removed = await api(
+      "delete",
+      `/events/${g.eventId}/staff/${g.staff.user._id}`,
+      g.org.headers,
+    );
+    expect(removed.status).toBe(204);
+    // The same access token, still within its 15 minutes.
+    const res = await scan(g.staff, g.eventId, g.qr(g.tickets[1]));
+    expect(res.status).toBe(403);
+    expect((await api("get", "/me/scans", g.staff.headers)).status).toBe(403);
+    expect((await myGates(g.staff)).body.events).toEqual([]);
+    expect((await me(g.staff)).body.user.gate).toEqual({ events: 0 });
+    expect((await ticketDoc(g.tickets[1]._id)).status).toBe("VALID");
+    expect(await ScanLog.countDocuments()).toBe(1); // only the scan made while assigned
+  });
+
+  it("an assignment to a cancelled event is not active (D2)", async () => {
+    const g = await gate(1);
+    const other = await gate(1);
+    await assign(other, g.staff);
+    await Event.updateOne({ _id: g.eventId }, { $set: { status: "cancelled" } });
+
+    // Still assigned elsewhere, so gate access remains, but not for the cancelled event.
+    const res = await scan(g.staff, g.eventId, g.qr(g.tickets[0]));
+    expect(res.body).toEqual({ result: "WRONG_EVENT", reason: "NOT_ASSIGNED", ticket: null });
+    expect((await ticketDoc(g.tickets[0]._id)).status).toBe("VALID");
+    expect((await myGates(g.staff)).body.events.map((e) => e._id)).toEqual([other.eventId]);
+    expect((await me(g.staff)).body.user.gate).toEqual({ events: 1 });
+
+    // Only assigned to the cancelled event: no gate access at all.
+    await Event.updateOne({ _id: other.eventId }, { $set: { status: "cancelled" } });
+    expect((await scan(g.staff, other.eventId, other.qr(other.tickets[0]))).status).toBe(403);
+  });
+
+  it("an account that is no longer a user has no gate access, even with a leftover assignment", async () => {
+    // As if an organizer added the assignment at the same moment as the promotion removed it (D4):
+    // the role is read from the database, not from the still-valid access token.
+    const g = await gate(1);
+    await User.updateOne({ _id: g.staff.user._id }, { $set: { role: "organizer" } });
+    expect(await EventStaff.countDocuments({ staffId: g.staff.user._id })).toBe(1);
+    expect((await scan(g.staff, g.eventId, g.qr(g.tickets[0]))).status).toBe(403);
+    expect((await api("get", "/me/scans", g.staff.headers)).status).toBe(403);
+    expect((await ticketDoc(g.tickets[0]._id)).status).toBe("VALID");
+  });
+
+  it("scan history lists only events the user can still work the gate for (D5)", async () => {
+    const g = await gate(1);
+    const other = await gate(1);
+    await assign(other, g.staff);
+    await scan(g.staff, g.eventId, g.qr(g.tickets[0]));
+    await scan(g.staff, other.eventId, other.qr(other.tickets[0]));
+    expect((await api("get", "/me/scans", g.staff.headers)).body.scans).toHaveLength(2);
+
+    await api("delete", `/events/${other.eventId}/staff/${g.staff.user._id}`, other.org.headers);
+    const now = (await api("get", "/me/scans", g.staff.headers)).body.scans;
+    expect(now.map((s) => s.eventId)).toEqual([g.eventId]);
+    const filtered = await api("get", `/me/scans?eventId=${other.eventId}`, g.staff.headers);
+    expect(filtered.status).toBe(200);
+    expect(filtered.body).toEqual({ page: 1, hasMore: false, scans: [] });
+    // The rows themselves are kept (the scan log is a record).
+    expect(await ScanLog.countDocuments({ staffId: g.staff.user._id })).toBe(2);
+  });
+
+  it("organizers and admins are refused, even for their own event", async () => {
+    const g = await gate(1);
+    const admin = await userWithAuth("admin");
+    for (const who of [g.org, admin]) {
+      expect((await scan(who, g.eventId, g.qr(g.tickets[0]))).status).toBe(403);
+      expect((await myGates(who)).status).toBe(403);
+    }
+    expect(await ScanLog.countDocuments()).toBe(0);
   });
 });

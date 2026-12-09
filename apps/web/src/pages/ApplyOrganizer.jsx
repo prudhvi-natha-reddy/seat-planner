@@ -63,7 +63,7 @@ export function ApplyOrganizer() {
         )}
       </div>
 
-      {me?.role === "buyer" && (!app || app.status === "REJECTED") && (
+      {me?.role === "user" && (!app || app.status === "REJECTED") && (
         <div className="mt-6">
           <StepCard title="Apply">
             <form

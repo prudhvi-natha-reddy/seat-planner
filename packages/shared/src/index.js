@@ -1,6 +1,18 @@
 import { z } from "zod";
 
-export const ROLES = ["buyer", "organizer", "staff", "admin"];
+/**
+ * The three global roles (Upgrade U1). Gate access is not a role: it is an event-specific
+ * assignment (`eventstaffs`) held by a `user` account.
+ */
+export const ROLES = ["user", "organizer", "admin"];
+/**
+ * Role names used before U1 and the role each one became. Kept for the migration script, for
+ * access tokens issued before the migration (they live 15 minutes), and to label old audit rows.
+ */
+export const LEGACY_ROLE_MAP = Object.freeze({ buyer: "user", staff: "user" });
+/** The current name for a role, mapping a legacy name (buyer, staff) to `user`. */
+export const normalizeRole = (role) =>
+  Object.hasOwn(LEGACY_ROLE_MAP, role) ? LEGACY_ROLE_MAP[role] : role;
 
 export const registerSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),

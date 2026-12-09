@@ -6,6 +6,7 @@ import { authenticate, readAccessToken, verifyAccessToken } from "../../middlewa
 import { CSRF_COOKIE, newCsrfToken } from "../../middleware/csrf.js";
 import { rateLimit } from "../../middleware/rateLimit.js";
 import { AppError } from "../../lib/errors.js";
+import { activeGateEventIds } from "../staff/staff.service.js";
 
 const REFRESH_COOKIE = "refresh_token";
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
@@ -141,7 +142,11 @@ export function createAuthRouter({ env, authService, limiters }) {
     "/me",
     authenticate(env.JWT_ACCESS_SECRET),
     wrap(async (req, res) => {
-      res.json({ user: await authService.getUser(req.user.id) });
+      const user = await authService.getUser(req.user.id);
+      // How many events this account can work the gate for (D2): the web app shows its gate pages
+      // only when there is at least one. The API checks again on every gate request.
+      const events = user.role === "user" ? (await activeGateEventIds(user.id)).length : 0;
+      res.json({ user: { ...user, gate: { events } } });
     }),
   );
 

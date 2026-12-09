@@ -93,7 +93,7 @@ describe("purchase limit per buyer per event", () => {
 
   it("a hold beyond the limit is refused with what is left", async () => {
     const ev = await createPublishedEvent(buildApp(), { maxTicketsPerBuyer: 3 });
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const res = await hold(buyer, ev.eventId, ev.seatIds.slice(0, 4));
     expect(res.status).toBe(409);
     expect(res.body.error).toMatchObject({
@@ -108,7 +108,7 @@ describe("purchase limit per buyer per event", () => {
 
   it("tickets already bought count towards it", async () => {
     const ev = await createPublishedEvent(buildApp(), { maxTicketsPerBuyer: 3 });
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const first = await checkedOut(buyer, ev.eventId, ev.seatIds.slice(0, 2));
     expect((await payByWebhook(first.providerOrderId)).body.outcome).toBe("PAID");
     expect(await counterFor(ev.eventId, buyer)).toBe(2);
@@ -119,13 +119,13 @@ describe("purchase limit per buyer per event", () => {
     expect((await hold(buyer, ev.eventId, ev.seatIds.slice(2, 3))).status).toBe(201);
     // Another buyer is not affected.
     expect(
-      (await hold(await userWithAuth("buyer"), ev.eventId, ev.seatIds.slice(5, 8))).status,
+      (await hold(await userWithAuth("user"), ev.eventId, ev.seatIds.slice(5, 8))).status,
     ).toBe(201);
   });
 
   it("a late payment that would exceed it is refunded, and the seats freed", async () => {
     const ev = await createPublishedEvent(buildApp(), { maxTicketsPerBuyer: 3 });
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const a = await checkedOut(buyer, ev.eventId, ev.seatIds.slice(0, 3));
     await expire(a.orderId); // A ran out of time...
     const b = await checkedOut(buyer, ev.eventId, ev.seatIds.slice(3, 6)); // ...so they held others
@@ -147,7 +147,7 @@ describe("purchase limit per buyer per event", () => {
     for (let round = 0; round < 3; round++) {
       await clearDb();
       const ev = await createPublishedEvent(buildApp(), { maxTicketsPerBuyer: 4 });
-      const buyer = await userWithAuth("buyer");
+      const buyer = await userWithAuth("user");
       const a = await checkedOut(buyer, ev.eventId, ev.seatIds.slice(0, 3));
       await expire(a.orderId);
       const b = await checkedOut(buyer, ev.eventId, ev.seatIds.slice(3, 6));
@@ -167,7 +167,7 @@ describe("purchase limit per buyer per event", () => {
 
   it("the counter always equals the buyer's live tickets", async () => {
     const ev = await createPublishedEvent(buildApp(), { maxTicketsPerBuyer: 6 });
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     for (const seats of [ev.seatIds.slice(0, 2), ev.seatIds.slice(2, 3), ev.seatIds.slice(3, 6)]) {
       const o = await checkedOut(buyer, ev.eventId, seats);
       await payByWebhook(o.providerOrderId);

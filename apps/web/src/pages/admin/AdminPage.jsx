@@ -17,7 +17,13 @@ import { useMe } from "../../api/hooks.js";
 import { ReasonAction } from "../../components/ReasonAction.jsx";
 import { Empty, ErrorBox, Notice, Skeleton } from "../../components/ui.jsx";
 import { formatCents } from "../../lib/money.js";
-import { ACTION_LABELS, REFUND_STATE_LABELS, describeAudit, pagerText } from "../../lib/admin.js";
+import {
+  ACTION_LABELS,
+  REFUND_STATE_LABELS,
+  describeAudit,
+  pagerText,
+  roleChangeWarning,
+} from "../../lib/admin.js";
 
 const TABS = [
   ["overview", "Overview"],
@@ -248,13 +254,7 @@ function RoleChanger({ user, isMe }) {
         <ReasonAction
           label={`Make ${role}`}
           tone="primary"
-          warning={
-            user.role === "staff"
-              ? "They will also be removed from every event's staff list."
-              : role === "admin"
-                ? "Admins can change anyone's role and refund any order."
-                : undefined
-          }
+          warning={roleChangeWarning(user.role, role)}
           onSubmit={(reason) => change.mutateAsync({ userId: user._id, role, reason })}
         />
       )}

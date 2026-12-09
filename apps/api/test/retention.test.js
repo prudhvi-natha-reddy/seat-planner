@@ -46,7 +46,7 @@ const deliver = ({ body, headers }) =>
 /** A buyer's order with Razorpay checkout open, and the webhook that would pay it (not sent). */
 async function checkedOut() {
   const ev = await createPublishedEvent(app);
-  const buyer = await userWithAuth("buyer");
+  const buyer = await userWithAuth("user");
   const held = await request(app)
     .post(`/api/v1/events/${ev.eventId}/holds`)
     .set(buyer.headers)

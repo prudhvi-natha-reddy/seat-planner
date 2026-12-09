@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
+import { normalizeRole } from "@ticketing/shared";
 import { AppError } from "../lib/errors.js";
 import { RefreshToken } from "../modules/auth/refreshToken.model.js";
 
@@ -18,12 +19,13 @@ export const ACCESS_TOKEN_ALGORITHM = "HS256";
 
 /**
  * @returns {{ id: string, role: string, sid: string | null }} `sid` is the session (refresh-token
- *   family) the token was issued for.
+ *   family) the token was issued for. A legacy role name (buyer, staff) in a token issued before
+ *   the U1 role migration reads as `user`: such tokens live at most ACCESS_TOKEN_TTL_MIN.
  * @throws if the token is invalid or expired
  */
 export function verifyAccessToken(token, secret) {
   const payload = jwt.verify(token, secret, { algorithms: [ACCESS_TOKEN_ALGORITHM] });
-  return { id: payload.sub, role: payload.role, sid: payload.sid ?? null };
+  return { id: payload.sub, role: normalizeRole(payload.role), sid: payload.sid ?? null };
 }
 
 /**

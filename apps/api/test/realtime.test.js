@@ -91,7 +91,7 @@ describe("live seat updates", () => {
     const { eventId, seatIds } = await createPublishedEvent(app);
     const viewer = await connect(); // anonymous: public seat maps need no login
     expect(await join(viewer, eventId)).toEqual({ ok: true, statuses: {} });
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
 
     const update = next(viewer, "seats:update");
     const sentAt = performance.now();
@@ -221,7 +221,7 @@ describe("joining a room is checked", () => {
 
   it("the join reply is the resync: current held seats, read after joining", async () => {
     const { eventId, seatIds } = await createPublishedEvent(app);
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     await hold(buyer.headers, eventId, [seatIds[2], seatIds[3]]);
     const viewer = await connect();
     expect(await join(viewer, eventId)).toEqual({
@@ -241,8 +241,8 @@ describe("joining a room is checked", () => {
 describe("private hold:expired", () => {
   it("reaches only the hold's owner, not other buyers or anonymous viewers", async () => {
     const { eventId, seatIds } = await createPublishedEvent(app);
-    const owner = await userWithAuth("buyer");
-    const other = await userWithAuth("buyer");
+    const owner = await userWithAuth("user");
+    const other = await userWithAuth("user");
     const ownerSocket = await connect(bearerToCookie(owner.headers)); // the browser path: cookie
     const otherSocket = await connect(other.headers); // the API-client path: Bearer header
     const anon = await connect();
@@ -267,8 +267,8 @@ describe("private hold:expired", () => {
   });
 
   it("order:updated (paid or refunded) reaches only the order's owner", async () => {
-    const owner = await userWithAuth("buyer");
-    const other = await userWithAuth("buyer");
+    const owner = await userWithAuth("user");
+    const other = await userWithAuth("user");
     const ownerSocket = await connect(bearerToCookie(owner.headers));
     const otherSocket = await connect(other.headers);
     const anon = await connect();
@@ -283,7 +283,7 @@ describe("private hold:expired", () => {
   });
 
   it("an expired token connects anonymously and is told to refresh", async () => {
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const expired = jwt.sign(
       { role: "buyer", exp: Math.floor(Date.now() / 1000) - 60 },
       env.JWT_ACCESS_SECRET,

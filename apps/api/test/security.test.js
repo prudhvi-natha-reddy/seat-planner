@@ -53,7 +53,7 @@ async function checkedOutOrders(app, n) {
   const ev = await createPublishedEvent(app, { rows: Math.ceil((n * 2) / 10), seatsPerRow: 10 });
   const orders = [];
   for (let i = 0; i < n; i++) {
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const held = await request(app)
       .post(`${P}/events/${ev.eventId}/holds`)
       .set(buyer.headers)
@@ -190,7 +190,7 @@ describe("request bodies: client mistakes are 4xx with a fixed message, never a 
     const spy = vi.spyOn(mongoose.Model, "findById").mockImplementationOnce(() => {
       throw new Error("connection to 10.0.0.5:27017 lost; secret=hunter2");
     });
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const res = await request(app).get(`${P}/me`).set(buyer.headers);
     spy.mockRestore();
     expect(res.status).toBe(500);
@@ -202,7 +202,7 @@ describe("request bodies: client mistakes are 4xx with a fixed message, never a 
 describe("security headers", () => {
   it("API responses: nothing may load, run or frame; never stored; no framework banner", async () => {
     const app = buildApp();
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     for (const res of [
       await request(app).get(`${P}/events`),
       await request(app).get(`${P}/me`).set(buyer.headers),
@@ -294,7 +294,7 @@ describe("session cookies in production", () => {
 describe("access tokens", () => {
   it("only HS256 is accepted: a token signed with the right secret but another algorithm is refused", async () => {
     const app = buildApp();
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const sign = (algorithm) =>
       jwt.sign({ role: "buyer", sid: buyer.sid }, env.JWT_ACCESS_SECRET, {
         subject: String(buyer.user._id),
@@ -340,8 +340,8 @@ describe("access tokens", () => {
 
   it("logout cannot end someone else's session by naming its id", async () => {
     const app = buildApp();
-    const victim = await userWithAuth("buyer");
-    const attacker = await userWithAuth("buyer");
+    const victim = await userWithAuth("user");
+    const attacker = await userWithAuth("user");
     const forged = jwt.sign({ role: "buyer", sid: victim.sid }, env.JWT_ACCESS_SECRET, {
       subject: String(attacker.user._id),
       expiresIn: "5m",
@@ -422,7 +422,7 @@ describe("every authenticated request checks that its session is still open", ()
 
   it("a token without a session id is refused", async () => {
     const app = buildApp();
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const legacy = jwt.sign({ role: "buyer" }, env.JWT_ACCESS_SECRET, {
       subject: String(buyer.user._id),
       expiresIn: "5m",

@@ -66,7 +66,7 @@ const audits = (filter = {}) => AuditLog.countDocuments(filter);
 /** A buyer with a PAID order of `n` seats, through the real hold -> checkout -> webhook flow. */
 async function paidOrder(n = 2, event) {
   const ev = event ?? (await createPublishedEvent(app));
-  const buyer = await userWithAuth("buyer");
+  const buyer = await userWithAuth("user");
   const held = await api("post", `/events/${ev.eventId}/holds`, buyer.headers).send({
     seatIds: ev.seatIds.slice(0, n),
   });
@@ -90,7 +90,7 @@ async function paidOrder(n = 2, event) {
 }
 async function heldOrder() {
   const ev = await createPublishedEvent(app);
-  const buyer = await userWithAuth("buyer");
+  const buyer = await userWithAuth("user");
   const held = await api("post", `/events/${ev.eventId}/holds`, buyer.headers).send({
     seatIds: ev.seatIds.slice(0, 2),
   });
@@ -113,10 +113,18 @@ describe("authorization: admin routes are for current admins only", () => {
     ["get", "/admin/audit"],
   ];
 
-  it("401 without a token; 403 for buyers, organizers, staff and a demoted admin", async () => {
-    const others = await Promise.all(["buyer", "organizer", "staff"].map((r) => userWithAuth(r)));
+  it("401 without a token; 403 for users, gate staff, organizers and a demoted admin", async () => {
+    const others = await Promise.all(["user", "organizer"].map((r) => userWithAuth(r)));
+    const gate = await userWithAuth("user");
+    const ev = await createPublishedEvent(app);
+    await EventStaff.create({
+      eventId: ev.eventId,
+      staffId: gate.user._id,
+      assignedBy: ev.org.user._id,
+    });
+    others.push(gate);
     const demoted = await userWithAuth("admin");
-    await User.updateOne({ _id: demoted.user._id }, { role: "buyer" });
+    await User.updateOne({ _id: demoted.user._id }, { role: "user" });
     for (const [method, path] of routes) {
       expect((await api(method, path).send(REASON)).status, `${method} ${path}`).toBe(401);
       for (const who of [...others, demoted]) {
@@ -137,11 +145,11 @@ describe("authorization: admin routes are for current admins only", () => {
         (await api("post", `/admin/orders/${h.orderId}/release`, admin.headers).send(body)).status,
       ).toBe(400);
     }
-    const target = await userWithAuth("buyer");
+    const target = await userWithAuth("user");
     expect(
       (
         await api("patch", `/admin/users/${target.user._id}/role`, admin.headers).send({
-          role: "staff",
+          role: "organizer",
         })
       ).status,
     ).toBe(400);
@@ -157,7 +165,7 @@ describe("organizer applications", () => {
     });
 
   it("a buyer applies once at a time; concurrent submits cannot both land", async () => {
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const results = await Promise.all([applyAs(buyer), applyAs(buyer), applyAs(buyer)]);
     expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
     expect(await OrganizerApplication.countDocuments({ status: "PENDING" })).toBe(1);
@@ -171,7 +179,7 @@ describe("organizer applications", () => {
 
   it("approve: the applicant becomes an organizer, with one audit record", async () => {
     const admin = await userWithAuth("admin");
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const id = (await applyAs(buyer)).body.application._id;
     const res = await api("post", `/admin/applications/${id}/approve`, admin.headers).send(REASON);
     expect(res.status).toBe(200);
@@ -181,7 +189,7 @@ describe("organizer applications", () => {
     expect(log).toMatchObject({
       targetType: "application",
       reason: REASON.reason,
-      details: { from: "buyer", to: "organizer" },
+      details: { from: "user", to: "organizer", removedAssignments: 0 },
     });
     expect(String(log.actorId)).toBe(String(admin.user._id));
     // Deciding again is refused and logs nothing more.
@@ -197,7 +205,7 @@ describe("organizer applications", () => {
 
   it("a rejected applicant can apply again; the new application is the one they see", async () => {
     const admin = await userWithAuth("admin");
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const first = (await applyAs(buyer)).body.application._id;
     await api("post", `/admin/applications/${first}/reject`, admin.headers).send(REASON);
     const mine = (await api("get", "/me/organizer-application", buyer.headers)).body.application;
@@ -211,30 +219,59 @@ describe("organizer applications", () => {
     expect((await applyAs(buyer)).status).toBe(409);
   });
 
-  it("reject leaves the role alone; approving someone who is no longer a buyer is refused atomically", async () => {
+  it("reject leaves the role alone; approving someone who is no longer a user is refused atomically", async () => {
     const admin = await userWithAuth("admin");
-    const a = await userWithAuth("buyer");
-    const b = await userWithAuth("buyer");
+    const a = await userWithAuth("user");
+    const b = await userWithAuth("user");
     const idA = (await applyAs(a)).body.application._id;
     const idB = (await applyAs(b)).body.application._id;
     expect(
       (await api("post", `/admin/applications/${idA}/reject`, admin.headers).send(REASON)).body
         .application.status,
     ).toBe("REJECTED");
-    expect((await User.findById(a.user._id).lean()).role).toBe("buyer");
+    expect((await User.findById(a.user._id).lean()).role).toBe("user");
 
-    await User.updateOne({ _id: b.user._id }, { role: "staff" }); // changed meanwhile
+    await User.updateOne({ _id: b.user._id }, { role: "organizer" }); // changed meanwhile
     const res = await api("post", `/admin/applications/${idB}/approve`, admin.headers).send(REASON);
     expect(res.status).toBe(409);
-    expect(res.body.error.code).toBe("NOT_A_BUYER");
+    expect(res.body.error.code).toBe("NOT_A_USER"); // D12
     expect((await OrganizerApplication.findById(idB).lean()).status).toBe("PENDING"); // rolled back
     expect(await audits({ action: "APPLICATION_APPROVED" })).toBe(0);
     expect(await audits()).toBe(1); // just the rejection
   });
 
+  it("approval removes the applicant's gate assignments in the same transaction (D4)", async () => {
+    const admin = await userWithAuth("admin");
+    const applicant = await userWithAuth("user");
+    const [one, two] = [await createPublishedEvent(app), await createPublishedEvent(app)];
+    for (const ev of [one, two]) {
+      await EventStaff.create({
+        eventId: ev.eventId,
+        staffId: applicant.user._id,
+        assignedBy: ev.org.user._id,
+      });
+    }
+    const id = (await applyAs(applicant)).body.application._id;
+
+    // A failure after the role change rolls back the role, the assignments and the decision.
+    vi.spyOn(AuditLog, "create").mockRejectedValueOnce(new Error("disk full"));
+    expect(
+      (await api("post", `/admin/applications/${id}/approve`, admin.headers).send(REASON)).status,
+    ).toBe(500);
+    expect((await User.findById(applicant.user._id).lean()).role).toBe("user");
+    expect(await EventStaff.countDocuments({ staffId: applicant.user._id })).toBe(2);
+    expect((await OrganizerApplication.findById(id).lean()).status).toBe("PENDING");
+
+    const res = await api("post", `/admin/applications/${id}/approve`, admin.headers).send(REASON);
+    expect(res.status).toBe(200);
+    expect(await EventStaff.countDocuments({ staffId: applicant.user._id })).toBe(0);
+    const log = await AuditLog.findOne({ action: "APPLICATION_APPROVED" }).lean();
+    expect(log.details).toMatchObject({ from: "user", to: "organizer", removedAssignments: 2 });
+  });
+
   it("admins search, filter and page through applications", async () => {
     const admin = await userWithAuth("admin");
-    for (let i = 0; i < 5; i++) await applyAs(await userWithAuth("buyer"), `Org number ${i}`);
+    for (let i = 0; i < 5; i++) await applyAs(await userWithAuth("user"), `Org number ${i}`);
     const page = await api(
       "get",
       "/admin/applications?status=PENDING&limit=2&page=2",
@@ -253,12 +290,9 @@ describe("users and roles", () => {
   const setRole = (admin, user, role) =>
     api("patch", `/admin/users/${user.user._id}/role`, admin.headers).send({ role, ...REASON });
 
-  it("promotes an existing account to staff, and demoting staff removes their assignments", async () => {
+  it("leaving the user role removes gate assignments, counted in the audit record (D4)", async () => {
     const admin = await userWithAuth("admin");
-    const person = await userWithAuth("buyer");
-    const res = await setRole(admin, person, "staff");
-    expect(res.status).toBe(200);
-    expect(res.body.user.role).toBe("staff");
+    const person = await userWithAuth("user");
     const ev = await createPublishedEvent(app);
     await EventStaff.create({
       eventId: ev.eventId,
@@ -266,25 +300,50 @@ describe("users and roles", () => {
       assignedBy: ev.org.user._id,
     });
 
-    const back = await setRole(admin, person, "buyer");
-    expect(back.body.removedAssignments).toBe(1);
+    const res = await setRole(admin, person, "organizer");
+    expect(res.status).toBe(200);
+    expect(res.body.user.role).toBe("organizer");
+    expect(res.body.removedAssignments).toBe(1);
     expect(await EventStaff.countDocuments({ staffId: person.user._id })).toBe(0);
+
+    const back = await setRole(admin, person, "user");
+    expect(back.body.removedAssignments).toBe(0);
     const logs = await AuditLog.find({ action: "ROLE_CHANGED" }).sort({ at: 1 }).lean();
-    expect(logs.map((l) => [l.details.from, l.details.to])).toEqual([
-      ["buyer", "staff"],
-      ["staff", "buyer"],
+    expect(logs.map((l) => [l.details.from, l.details.to, l.details.removedAssignments])).toEqual([
+      ["user", "organizer", 1],
+      ["organizer", "user", 0],
     ]);
+
+    // Promotion to admin removes them too.
+    const other = await userWithAuth("user");
+    await EventStaff.create({
+      eventId: ev.eventId,
+      staffId: other.user._id,
+      assignedBy: ev.org.user._id,
+    });
+    expect((await setRole(admin, other, "admin")).body.removedAssignments).toBe(1);
+    expect(await EventStaff.countDocuments({ staffId: other.user._id })).toBe(0);
+  });
+
+  it("only the three roles exist: legacy names are refused", async () => {
+    const admin = await userWithAuth("admin");
+    const person = await userWithAuth("user");
+    for (const role of ["buyer", "staff", "superuser"]) {
+      expect((await setRole(admin, person, role)).status, role).toBe(400);
+    }
+    expect((await api("get", "/admin/users?role=staff", admin.headers)).status).toBe(400);
+    expect(await audits()).toBe(0);
   });
 
   it("refuses your own role, a no-op change and unknown users", async () => {
     const admin = await userWithAuth("admin");
-    expect((await setRole(admin, admin, "buyer")).body.error.code).toBe("OWN_ROLE");
-    const person = await userWithAuth("buyer");
-    expect((await setRole(admin, person, "buyer")).body.error.code).toBe("SAME_ROLE");
+    expect((await setRole(admin, admin, "user")).body.error.code).toBe("OWN_ROLE");
+    const person = await userWithAuth("user");
+    expect((await setRole(admin, person, "user")).body.error.code).toBe("SAME_ROLE");
     expect(
       (
         await api("patch", "/admin/users/nope/role", admin.headers).send({
-          role: "staff",
+          role: "organizer",
           ...REASON,
         })
       ).status,
@@ -297,7 +356,7 @@ describe("users and roles", () => {
       await clearDb();
       const a = await userWithAuth("admin");
       const b = await userWithAuth("admin");
-      const results = await Promise.all([setRole(a, b, "buyer"), setRole(b, a, "buyer")]);
+      const results = await Promise.all([setRole(a, b, "user"), setRole(b, a, "user")]);
       expect(results.map((r) => r.status).filter((s) => s === 200)).toHaveLength(1);
       expect(await User.countDocuments({ role: "admin" })).toBe(1);
       expect(await audits({ action: "ROLE_CHANGED" })).toBe(1);
@@ -306,19 +365,20 @@ describe("users and roles", () => {
 
   it("a role change that fails part-way changes nothing", async () => {
     const admin = await userWithAuth("admin");
-    const person = await userWithAuth("buyer");
+    const person = await userWithAuth("user");
     vi.spyOn(AuditLog, "create").mockRejectedValueOnce(new Error("disk full"));
-    expect((await setRole(admin, person, "staff")).status).toBe(500);
-    expect((await User.findById(person.user._id).lean()).role).toBe("buyer");
+    expect((await setRole(admin, person, "organizer")).status).toBe(500);
+    expect((await User.findById(person.user._id).lean()).role).toBe("user");
   });
 
   it("search, role filter and pagination", async () => {
     const admin = await userWithAuth("admin");
-    await userWithAuth("staff", "gate.keeper@example.com");
-    for (let i = 0; i < 3; i++) await userWithAuth("buyer");
-    const staff = await api("get", "/admin/users?role=staff", admin.headers);
-    expect(staff.body.items.map((u) => u.email)).toEqual(["gate.keeper@example.com"]);
-    expect((await api("get", "/admin/users?q=GATE.KEEPER", admin.headers)).body.total).toBe(1);
+    await userWithAuth("organizer", "show.runner@example.com");
+    for (let i = 0; i < 3; i++) await userWithAuth("user");
+    const organizers = await api("get", "/admin/users?role=organizer", admin.headers);
+    expect(organizers.body.items.map((u) => u.email)).toEqual(["show.runner@example.com"]);
+    expect((await api("get", "/admin/users?q=SHOW.RUNNER", admin.headers)).body.total).toBe(1);
+    expect((await api("get", "/admin/users?role=user", admin.headers)).body.total).toBe(3);
     const paged = await api("get", "/admin/users?limit=2", admin.headers);
     expect(paged.body).toMatchObject({ total: 5, pages: 3 });
     expect(JSON.stringify(paged.body)).not.toContain("passwordHash");
@@ -381,7 +441,7 @@ describe("support actions on orders", () => {
     expect(await audits()).toBe(1);
   });
   async function createStaff(p) {
-    const staff = await userWithAuth("staff");
+    const staff = await userWithAuth("user");
     await EventStaff.create({
       eventId: p.eventId,
       staffId: staff.user._id,
@@ -431,7 +491,7 @@ describe("support actions on orders", () => {
     const outcomes = new Set();
     for (let round = 0; round < 6; round++) {
       const p = await paidOrder(1, await createPublishedEvent(app));
-      const staff = await userWithAuth("staff");
+      const staff = await userWithAuth("user");
       await EventStaff.create({
         eventId: p.eventId,
         staffId: staff.user._id,
@@ -529,9 +589,9 @@ describe("support actions on orders", () => {
 describe("audit log and stats", () => {
   it("lists every action, newest first, filterable and paged; stats add up", async () => {
     const [a, b] = await Promise.all([userWithAuth("admin"), userWithAuth("admin")]);
-    const person = await userWithAuth("buyer");
+    const person = await userWithAuth("user");
     await api("patch", `/admin/users/${person.user._id}/role`, a.headers).send({
-      role: "staff",
+      role: "organizer",
       ...REASON,
     });
     const h = await heldOrder();

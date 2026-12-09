@@ -3,6 +3,7 @@ import { emitConnectionsRevoked } from "../../lib/seatEvents.js";
 import { withTransaction, isDuplicateKeyError } from "../../lib/db.js";
 import { paginate, escapeRegex, objectIdOr404 } from "../../lib/paginate.js";
 import { User } from "../auth/user.model.js";
+import { EventStaff } from "../staff/eventStaff.model.js";
 import { recordAudit } from "../admin/audit.js";
 import { OrganizerApplication } from "./organizerApplication.model.js";
 
@@ -73,8 +74,10 @@ export async function listApplications({ q, status, page, limit }) {
 
 /**
  * Admin: approve or reject. One transaction holds the decision, the role change (approval) and the
- * audit record. Approval needs the applicant to still be a buyer: if an admin changed their role in
- * the meantime, approving would silently overwrite that, so it is refused instead.
+ * audit record. Approval needs the applicant to still be a `user`: if an admin changed their role
+ * in the meantime, approving would silently overwrite that, so it is refused instead (NOT_A_USER,
+ * D12). Approval also removes the applicant's gate assignments, in the same transaction (D4):
+ * only `user` accounts work the gate (D1).
  */
 export async function decideApplication(admin, id, { approve, reason }) {
   objectIdOr404(id, "Application not found");
@@ -97,19 +100,22 @@ export async function decideApplication(admin, id, { approve, reason }) {
     if (!app)
       throw new AppError(409, "APPLICATION_NOT_PENDING", "This application was already decided");
 
+    let removedAssignments = 0;
     if (approve) {
       const r = await User.updateOne(
-        { _id: app.userId, role: "buyer" },
+        { _id: app.userId, role: "user" },
         { $set: { role: "organizer" } },
         { session },
       );
       if (!r.modifiedCount) {
         throw new AppError(
           409,
-          "NOT_A_BUYER",
-          "The applicant's account is no longer a buyer account",
+          "NOT_A_USER",
+          "The applicant's account is no longer a user account",
         );
       }
+      removedAssignments = (await EventStaff.deleteMany({ staffId: app.userId }, { session }))
+        .deletedCount;
     }
     await recordAudit(session, {
       actorId: admin.id,
@@ -120,7 +126,7 @@ export async function decideApplication(admin, id, { approve, reason }) {
       details: {
         userId: String(app.userId),
         organization: app.organization,
-        ...(approve ? { from: "buyer", to: "organizer" } : {}),
+        ...(approve ? { from: "user", to: "organizer", removedAssignments } : {}),
       },
       at: now,
     });

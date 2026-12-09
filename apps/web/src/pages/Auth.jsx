@@ -5,7 +5,7 @@ import { ErrorBox, Field } from "../components/ui.jsx";
 import { IconArrowRight, IconEye, IconEyeOff } from "../components/icons.jsx";
 
 /** Where each role lands after logging in (unless they were sent here from a specific page). */
-const HOME_BY_ROLE = { organizer: "/organizer", staff: "/staff" };
+const HOME_BY_ROLE = { organizer: "/organizer" };
 
 export function AuthPage({ mode }) {
   const isRegister = mode === "register";
@@ -64,7 +64,7 @@ export function AuthPage({ mode }) {
             {/* Narrow on phones so the text never runs over the decorative rings. */}
             <p className="mt-5 max-w-[13rem] font-medium sm:max-w-xs">
               {isRegister
-                ? "Make a buyer account, pick your seats, and they are yours for five minutes."
+                ? "Make an account, pick your seats, and they are yours for five minutes."
                 : "Log in to pick your seats and hold them."}
             </p>
           </div>

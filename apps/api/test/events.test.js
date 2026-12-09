@@ -38,7 +38,7 @@ async function setupEvent(headers, { rows = 2, seatsPerRow = 3, publish = false 
 describe("organizer CRUD and permissions", () => {
   it("lets an organizer create a draft; buyers and anonymous users cannot", async () => {
     const org = await userWithAuth("organizer");
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const ok = await post("/events", org.headers, eventBody());
     expect(ok.status).toBe(201);
     expect(ok.body.event.status).toBe("draft");

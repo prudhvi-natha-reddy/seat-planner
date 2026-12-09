@@ -78,7 +78,7 @@ describe("GET /me/events", () => {
   });
 
   it("is for organizers only", async () => {
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     expect((await api("get", "/me/events", buyer.headers)).status).toBe(403);
     expect((await api("get", "/me/events")).status).toBe(401);
   });
@@ -183,9 +183,9 @@ describe("publish rules", () => {
 });
 
 describe("event staff", () => {
-  it("owner assigns a staff account by email, lists and removes it", async () => {
+  it("owner gives a user account gate access by email, lists and removes it (D1)", async () => {
     const org = await userWithAuth("organizer");
-    const staff = await userWithAuth("staff", "gate@example.com");
+    const staff = await userWithAuth("user", "gate@example.com");
     const { eventId } = await draftWithMap(org);
 
     const add = await api("post", `/events/${eventId}/staff`, org.headers, {
@@ -211,7 +211,7 @@ describe("event staff", () => {
 
   it("assigning the same person twice is a 409", async () => {
     const org = await userWithAuth("organizer");
-    await userWithAuth("staff", "gate@example.com");
+    await userWithAuth("user", "gate@example.com");
     const { eventId } = await draftWithMap(org);
     await api("post", `/events/${eventId}/staff`, org.headers, { email: "gate@example.com" });
     const again = await api("post", `/events/${eventId}/staff`, org.headers, {
@@ -221,24 +221,31 @@ describe("event staff", () => {
     expect(again.body.error.code).toBe("ALREADY_ASSIGNED");
   });
 
-  it("buyer emails and unknown emails get the same 404 (no account discovery)", async () => {
+  it("organizer, admin and unknown emails get the same 404; any user account can be assigned (D1, D3)", async () => {
     const org = await userWithAuth("organizer");
-    await userWithAuth("buyer", "fan@example.com");
+    await userWithAuth("organizer", "promoter@example.com");
+    await userWithAuth("admin", "ops@example.com");
+    await userWithAuth("user", "fan@example.com");
     const { eventId } = await draftWithMap(org);
-    const buyerEmail = await api("post", `/events/${eventId}/staff`, org.headers, {
-      email: "fan@example.com",
-    });
-    const unknown = await api("post", `/events/${eventId}/staff`, org.headers, {
-      email: "nobody@example.com",
-    });
-    expect(buyerEmail.status).toBe(404);
-    expect(buyerEmail.body).toEqual(unknown.body);
+    const assign = (email) => api("post", `/events/${eventId}/staff`, org.headers, { email });
+    const unknown = await assign("nobody@example.com");
+    expect(unknown.status).toBe(404);
+    expect(unknown.body.error.code).toBe("STAFF_NOT_FOUND");
+    for (const email of ["promoter@example.com", "ops@example.com", org.user.email]) {
+      const res = await assign(email);
+      expect(res.status, email).toBe(404);
+      expect(res.body, email).toEqual(unknown.body);
+    }
+    // D3 (accepted): a user account is found, so the form reveals that the email has one, as
+    // sign-up already does (SR-16).
+    expect((await assign("fan@example.com")).status).toBe(201);
+    expect((await api("get", `/events/${eventId}/staff`, org.headers)).body.staff).toHaveLength(1);
   });
 
   it("another organizer cannot see or change the staff list", async () => {
     const org = await userWithAuth("organizer");
     const other = await userWithAuth("organizer");
-    await userWithAuth("staff", "gate@example.com");
+    await userWithAuth("user", "gate@example.com");
     const { eventId } = await draftWithMap(org);
     expect((await api("get", `/events/${eventId}/staff`, other.headers)).status).toBe(404);
     expect(
@@ -247,10 +254,10 @@ describe("event staff", () => {
     ).toBe(404);
   });
 
-  it("a staff member sees only the events they are assigned to", async () => {
+  it("a user sees only the events they are assigned to; others see none", async () => {
     const org = await userWithAuth("organizer");
-    const gate = await userWithAuth("staff", "gate@example.com");
-    const otherGate = await userWithAuth("staff", "other@example.com");
+    const gate = await userWithAuth("user", "gate@example.com");
+    const otherGate = await userWithAuth("user", "other@example.com");
     const one = await draftWithMap(org);
     await draftWithMap(org);
     await api("post", `/events/${one.eventId}/staff`, org.headers, { email: "gate@example.com" });
@@ -261,8 +268,10 @@ describe("event staff", () => {
     expect((await api("get", "/me/assignments", otherGate.headers)).body.events).toEqual([]);
   });
 
-  it("assignments are for staff accounts only", async () => {
-    const buyer = await userWithAuth("buyer");
-    expect((await api("get", "/me/assignments", buyer.headers)).status).toBe(403);
+  it("assignments are for user accounts only: organizers and admins are refused", async () => {
+    for (const role of ["organizer", "admin"]) {
+      const who = await userWithAuth(role);
+      expect((await api("get", "/me/assignments", who.headers)).status, role).toBe(403);
+    }
   });
 });

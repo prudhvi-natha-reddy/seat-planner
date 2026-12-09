@@ -36,6 +36,9 @@ export function useAuthMutation(path) {
     mutationFn: (body) => post(path, body),
     onSuccess: (data) => {
       qc.setQueryData(keys.me, data?.user ?? null);
+      // Login and sign-up answer with the account only; /me adds what the pages need on top (how
+      // many events the account can work the gate for), so read it once more.
+      if (data?.user) qc.invalidateQueries({ queryKey: keys.me });
       reconnectSocket(); // the socket learns who we are only at its handshake
     },
   });

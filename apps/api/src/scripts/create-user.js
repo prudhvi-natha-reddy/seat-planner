@@ -1,5 +1,6 @@
 // Usage: node src/scripts/create-user.js <email> <password> <name> <role>
-// Elevated roles (organizer, staff, admin) cannot self-register, so they are created here.
+// Elevated roles (organizer, admin) cannot self-register, so they are created here. Gate access is
+// not a role: an organizer assigns a `user` account to an event.
 import argon2 from "argon2";
 import { ROLES } from "@ticketing/shared";
 import { loadMongoUri } from "../lib/env.js";

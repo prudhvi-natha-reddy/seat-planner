@@ -117,7 +117,7 @@ describe("rate limits over HTTP", () => {
 
   it("holds: per-user budget (counted even for invalid requests)", async () => {
     const app = buildApp({ env: { RATE_LIMIT_HOLDS_PER_USER: "2" } });
-    const { headers } = await userWithAuth("buyer");
+    const { headers } = await userWithAuth("user");
     const post = () =>
       request(app).post("/api/v1/events/000000000000000000000000/holds").set(headers).send({});
     expect((await post()).status).toBe(400);

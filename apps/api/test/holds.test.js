@@ -57,7 +57,7 @@ const snapshot = async (eventId) =>
       s.status,
     ]),
   );
-const buyers = (n) => Promise.all(Array.from({ length: n }, () => userWithAuth("buyer")));
+const buyers = (n) => Promise.all(Array.from({ length: n }, () => userWithAuth("user")));
 const countStatuses = (results) =>
   results.reduce((acc, r) => ({ ...acc, [r.status]: (acc[r.status] ?? 0) + 1 }), {});
 

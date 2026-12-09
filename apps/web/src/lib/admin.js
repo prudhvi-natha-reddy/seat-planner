@@ -1,4 +1,5 @@
 /** Pure helpers for the admin pages (unit-tested). */
+import { LEGACY_ROLE_MAP } from "@ticketing/shared";
 
 /** "?q=x&page=2" from an object, leaving out empty values (so URLs stay short and readable). */
 export function toQuery(params) {
@@ -24,14 +25,29 @@ export const REFUND_STATE_LABELS = {
   FAILED: "Refund failed",
 };
 
+/**
+ * A role name as shown to admins. Audit rows written before the U1 role migration keep the old
+ * names (buyer, staff), so those are labelled with the role they became.
+ */
+export const roleLabel = (role) =>
+  Object.hasOwn(LEGACY_ROLE_MAP, role) ? `${role} (now ${LEGACY_ROLE_MAP[role]})` : String(role);
+
+/** What an admin should know before changing a role (D4: leaving `user` ends gate access). */
+export function roleChangeWarning(from, to) {
+  const notes = [];
+  if (from === "user") notes.push("They will also be removed from every event's staff list.");
+  if (to === "admin") notes.push("Admins can change anyone's role and refund any order.");
+  return notes.length ? notes.join(" ") : undefined;
+}
+
 /** One line saying what an audit record did, from its details (never trusts the shape blindly). */
 export function describeAudit(entry) {
   const d = entry.details ?? {};
   switch (entry.action) {
     case "ROLE_CHANGED":
-      return `${d.email ?? "Account"}: ${d.from} → ${d.to}${d.removedAssignments ? ` (removed from ${d.removedAssignments} event staff list${d.removedAssignments === 1 ? "" : "s"})` : ""}`;
+      return `${d.email ?? "Account"}: ${roleLabel(d.from)} → ${roleLabel(d.to)}${removedFrom(d)}`;
     case "APPLICATION_APPROVED":
-      return `${d.organization ?? "Application"}: now an organizer`;
+      return `${d.organization ?? "Application"}: now an organizer${removedFrom(d)}`;
     case "APPLICATION_REJECTED":
       return `${d.organization ?? "Application"}: rejected`;
     case "HOLD_RELEASED":
@@ -44,6 +60,12 @@ export function describeAudit(entry) {
       return entry.action;
   }
 }
+
+/** " (removed from 2 event staff lists)", or "" when there were none. */
+const removedFrom = (d) =>
+  d.removedAssignments
+    ? ` (removed from ${d.removedAssignments} event staff list${d.removedAssignments === 1 ? "" : "s"})`
+    : "";
 
 /** "Page 2 of 5 · 93 results" */
 export const pagerText = ({ page, pages, total }) =>

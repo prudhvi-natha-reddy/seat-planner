@@ -7,13 +7,13 @@ import { apply, myApplication } from "./applications.service.js";
 
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
 
-/** "Apply to organize", for buyers. Admins decide through /admin/applications. */
+/** "Apply to organize", for `user` accounts (D7). Admins decide through /admin/applications. */
 export function createApplicationsRouter({ env }) {
   const router = Router();
-  const buyer = [authenticate(env.JWT_ACCESS_SECRET), requireRole("buyer")];
+  const user = [authenticate(env.JWT_ACCESS_SECRET), requireRole("user")];
   router.post(
     "/me/organizer-application",
-    ...buyer,
+    ...user,
     validate(applicationCreateSchema),
     wrap(async (req, res) =>
       res.status(201).json({ application: await apply(req.user, req.body) }),

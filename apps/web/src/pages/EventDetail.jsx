@@ -201,9 +201,11 @@ function HoldAction({ me, eventId, count, total, pending, onHold, className = ""
       </Link>
     );
   }
-  if (me.role !== "buyer") {
+  if (me.role !== "user") {
     return (
-      <p className={`text-sm text-ink-soft ${className}`}>Only buyer accounts can hold seats.</p>
+      <p className={`text-sm text-ink-soft ${className}`}>
+        Organizer and admin accounts cannot hold seats.
+      </p>
     );
   }
   return (

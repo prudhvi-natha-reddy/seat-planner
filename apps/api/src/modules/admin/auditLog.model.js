@@ -16,7 +16,8 @@ const auditLogSchema = new mongoose.Schema(
     targetType: { type: String, enum: AUDIT_TARGETS, required: true },
     targetId: { type: ObjectId, required: true },
     reason: { type: String, required: true, trim: true, maxlength: MAX_REASON_LENGTH },
-    /** Action-specific facts, e.g. { from: "buyer", to: "staff" } for a role change. */
+    /** Action-specific facts, e.g. { from: "user", to: "organizer" } for a role change. Rows written
+     *  before the U1 role migration keep their legacy role names (buyer, staff). */
     details: { type: mongoose.Schema.Types.Mixed, default: {} },
     at: { type: Date, required: true },
   },

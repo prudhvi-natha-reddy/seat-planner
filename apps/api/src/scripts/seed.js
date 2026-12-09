@@ -47,7 +47,8 @@ export async function seedDemoEvent() {
   await assertDemoSeedAllowed();
   const organizer = await ensureUser(DEMO_ORGANIZER, "organizer");
   await ensureUser(DEMO_ADMIN, "admin");
-  const staff = await ensureUser(DEMO_STAFF, "staff");
+  // Gate staff are `user` accounts with an assignment to the event (below), not a role.
+  const staff = await ensureUser(DEMO_STAFF, "user");
 
   // Reset: remove any previous demo event and everything hanging off it.
   const old = await Event.find({ organizerId: organizer._id, title: DEMO_EVENT_TITLE });

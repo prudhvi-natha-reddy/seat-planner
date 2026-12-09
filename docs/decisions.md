@@ -1473,3 +1473,31 @@ D33 in the plan are not approved. Phase 9 steps 7 to 10 are still approved and n
   and 383 tests (362 + 21), web 13 files and 87 tests.
 - **Unchanged:** no application code, dependency, data or migration. The only changes are the
   new test file and this entry.
+
+## Upgrade U1: three roles and event-specific gate access
+
+### Approved 2026-12-09: D1 to D7 and D12, as recommended
+
+Approved by number, as recommended in the plan. No other decision (D8 to D11, D13 to D33) is
+approved.
+
+- **D1.** Only accounts with role `user` can hold a gate assignment. Organizers and admins cannot
+  be assigned.
+- **D2.** An assignment is active when the `eventstaffs` record exists and the event is not
+  `cancelled`.
+- **D3.** Any `user` account can be assigned by email, without an invitation. An organizer can
+  then learn that an email has a user account (sign-up already reveals this, SR-16). Accepted and
+  recorded in `docs/security-review.md`.
+- **D4.** Leaving the `user` role removes the account's gate assignments in the same transaction,
+  counted in the audit record: an admin's promotion to organizer or admin, and an approved
+  organizer application. This replaces "staff demotion removes assignments".
+- **D5.** `POST /scan` and `GET /me/scans` need an active assignment: a user with none gets 403
+  `FORBIDDEN` and no scan-log row. A user assigned to a different event still gets the logged
+  `WRONG_EVENT / NOT_ASSIGNED` from the check inside the scan transaction. `GET /me/scans` returns
+  the user's own scans for events they are still assigned to.
+- **D6.** The migration records each change in a new `rolemigrations` collection (`_id` = user
+  id, `from`, `to`, `at`), used for rollback. No audit-log rows. Existing audit rows stay as they
+  are; the admin view labels legacy role names.
+- **D7.** Seat holds, checkout, payment and "Apply to organize" require role `user`. Organizers
+  still cannot buy.
+- **D12.** Error code `NOT_A_BUYER` becomes `NOT_A_USER`. Other error codes keep their names.

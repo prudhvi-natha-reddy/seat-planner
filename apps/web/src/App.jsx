@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
 import { Routes, Route } from "react-router-dom";
 import { Layout } from "./components/Layout.jsx";
-import { RequireRole } from "./components/RequireRole.jsx";
+import { RequireRole, RequireGate } from "./components/RequireRole.jsx";
 import { EventList } from "./pages/EventList.jsx";
 import { EventDetail } from "./pages/EventDetail.jsx";
 import { AuthPage } from "./pages/Auth.jsx";
@@ -21,7 +21,8 @@ import { Skeleton } from "./components/ui.jsx";
 const ScannerPage = lazy(() =>
   import("./pages/staff/ScannerPage.jsx").then((m) => ({ default: m.ScannerPage })),
 );
-const staffOnly = (page) => <RequireRole roles={["staff"]}>{page}</RequireRole>;
+// Gate pages: a `user` account with at least one gate assignment (gate access is not a role).
+const gateOnly = (page) => <RequireGate>{page}</RequireGate>;
 const adminOnly = (page) => <RequireRole roles={["admin"]}>{page}</RequireRole>;
 
 const organizerOnly = (page) => <RequireRole roles={["organizer"]}>{page}</RequireRole>;
@@ -36,7 +37,7 @@ export default function App() {
         <Route
           path="tickets"
           element={
-            <RequireRole roles={["buyer"]}>
+            <RequireRole roles={["user"]}>
               <MyTickets />
             </RequireRole>
           }
@@ -47,10 +48,10 @@ export default function App() {
         <Route path="organizer/events/new" element={organizerOnly(<EventEditor />)} />
         <Route path="organizer/events/:id" element={organizerOnly(<EventEditor />)} />
         <Route path="organizer/events/:id/analytics" element={organizerOnly(<Analytics />)} />
-        <Route path="staff" element={staffOnly(<StaffHome />)} />
+        <Route path="staff" element={gateOnly(<StaffHome />)} />
         <Route
           path="staff/events/:id/scan"
-          element={staffOnly(
+          element={gateOnly(
             <Suspense fallback={<Skeleton className="h-96" />}>
               <ScannerPage />
             </Suspense>,
@@ -59,7 +60,7 @@ export default function App() {
         <Route
           path="apply"
           element={
-            <RequireRole roles={["buyer", "organizer"]}>
+            <RequireRole roles={["user", "organizer"]}>
               <ApplyOrganizer />
             </RequireRole>
           }

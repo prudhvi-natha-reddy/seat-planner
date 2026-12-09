@@ -29,7 +29,7 @@ const get = (path, headers = {}) => request(app).get(`/api/v1${path}`).set(heade
 /** A buyer with paid tickets for `n` seats. */
 async function buyerWithTickets(n = 2) {
   const ev = await createPublishedEvent(app, { title: "Jazz Night" });
-  const buyer = await userWithAuth("buyer");
+  const buyer = await userWithAuth("user");
   const post = (path, body) => request(app).post(`/api/v1${path}`).set(buyer.headers).send(body);
   const { order } = (await post(`/events/${ev.eventId}/holds`, { seatIds: ev.seatIds.slice(0, n) }))
     .body;
@@ -60,7 +60,7 @@ describe("GET /me/tickets", () => {
 
   it("other users see none of them; anonymous gets 401", async () => {
     await buyerWithTickets(1);
-    const other = await userWithAuth("buyer");
+    const other = await userWithAuth("user");
     expect((await get("/me/tickets", other.headers)).body.tickets).toEqual([]);
     expect((await get("/me/tickets")).status).toBe(401);
   });
@@ -84,7 +84,7 @@ describe("GET /tickets/:id/qr", () => {
   it("anyone else gets 404 (not 403: ticket ids are not confirmed to strangers)", async () => {
     const { buyer } = await buyerWithTickets(1);
     const [ticket] = (await get("/me/tickets", buyer.headers)).body.tickets;
-    const other = await userWithAuth("buyer");
+    const other = await userWithAuth("user");
     expect((await get(`/tickets/${ticket._id}/qr`, other.headers)).status).toBe(404);
     expect((await get("/tickets/not-an-id/qr", buyer.headers)).status).toBe(404);
     expect((await get(`/tickets/${ticket._id}/qr`)).status).toBe(401);

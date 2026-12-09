@@ -19,7 +19,7 @@ export function createPaymentsRouter({ env, payments, limiters }) {
   router.post(
     "/orders/:id/checkout",
     auth,
-    requireRole("buyer"),
+    requireRole("user"),
     perUser,
     wrap(async (req, res) => {
       const order = await ordersService.getOwnedOrder(req.params.id, req.user);
@@ -32,7 +32,7 @@ export function createPaymentsRouter({ env, payments, limiters }) {
   router.post(
     "/orders/:id/payment",
     auth,
-    requireRole("buyer"),
+    requireRole("user"),
     perUser,
     validate(paymentVerifySchema),
     wrap(async (req, res) => {

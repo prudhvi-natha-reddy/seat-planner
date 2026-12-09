@@ -124,7 +124,7 @@ export async function productionStartupChecks() {
 /** Why an account with elevated access must not be created like this, or null. */
 export function newAccountProblem({ email, password, role, production }) {
   if (production && isDemoEmail(email)) return "demo addresses cannot be used in production";
-  if (role !== "buyer") {
+  if (role !== "user") {
     if (password === PUBLIC_DEMO_PASSWORD) return "that is the public demo password";
     if (String(password).length < 12)
       return `a ${role} account needs a password of 12 characters or more`;

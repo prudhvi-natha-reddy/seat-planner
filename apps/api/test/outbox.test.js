@@ -154,7 +154,7 @@ describe("tickets email", () => {
     const { handlers } = createOutboxHandlers({ razorpay: rzp.client, mailer, env });
 
     const ev = await createPublishedEvent(app, { title: "<img src=x onerror=alert(1)> Live" });
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const post = (path, body) => request(app).post(`/api/v1${path}`).set(buyer.headers).send(body);
     const { order } = (
       await post(`/events/${ev.eventId}/holds`, { seatIds: ev.seatIds.slice(0, 2) })

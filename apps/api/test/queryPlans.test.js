@@ -245,7 +245,7 @@ async function everyFlow() {
   // Organizer builds and publishes an event (sections, seat map, publish), adds staff.
   const ev = await createPublishedEvent(app, { rows: 3, seatsPerRow: 10, title: "Rock night" });
   const org = ev.org;
-  const staff = await userWithAuth("staff");
+  const staff = await userWithAuth("user");
   await api("post", `/events/${ev.eventId}/staff`, org.headers).send({ email: staff.user.email });
   await api("get", `/events/${ev.eventId}/staff`, org.headers);
   await api("get", "/me/events", org.headers);
@@ -270,7 +270,7 @@ async function everyFlow() {
   await api("post", "/auth/login").send({ email: "flow@example.com", password: "a-long-password" });
   await api("get", "/me", cookies);
   await api("post", "/auth/refresh", cookies);
-  const buyer = await userWithAuth("buyer");
+  const buyer = await userWithAuth("user");
   await liveSessionUser({ id: String(buyer.user._id), sid: buyer.sid });
   await api("post", "/auth/logout", cookies);
 
@@ -296,7 +296,7 @@ async function everyFlow() {
   await api("get", `/tickets/${mine.body.tickets[0]._id}/qr`, buyer.headers);
 
   // A second buyer pays through a webhook (and its duplicate); a third hold expires and is swept.
-  const b2 = await userWithAuth("buyer");
+  const b2 = await userWithAuth("user");
   const h3 = await hold(b2, ev.seatIds.slice(2, 3));
   const co3 = await api("post", `/orders/${h3.body.order._id}/checkout`, b2.headers);
   const p3 = rzp.pay(co3.body.checkout.providerOrderId);
@@ -304,7 +304,7 @@ async function everyFlow() {
   for (let i = 0; i < 2; i++) {
     await request(app).post(`${P}/webhooks/razorpay`).set(delivery.headers).send(delivery.body);
   }
-  const b3 = await userWithAuth("buyer");
+  const b3 = await userWithAuth("user");
   const h4 = await hold(b3, ev.seatIds.slice(3, 4));
   const past = new Date(Date.now() - 1000);
   await Order.updateOne({ _id: h4.body.order._id }, { holdExpiresAt: past });
@@ -325,7 +325,7 @@ async function everyFlow() {
   // Organizer application and the admin desk: stats, lists with and without filters, searches,
   // order detail, role change, approval, support refund, the refund webhook, the outbox.
   const admin = await userWithAuth("admin");
-  const applicant = await userWithAuth("buyer");
+  const applicant = await userWithAuth("user");
   const app1 = await api("post", "/me/organizer-application", applicant.headers).send({
     organization: "Flow Shows",
     message: "We run monthly shows in town.",
@@ -334,7 +334,7 @@ async function everyFlow() {
   for (const path of [
     "/admin/stats",
     "/admin/users",
-    "/admin/users?role=staff",
+    "/admin/users?role=user",
     "/admin/users?q=flow",
     "/admin/applications",
     "/admin/applications?status=PENDING",
@@ -359,8 +359,8 @@ async function everyFlow() {
     },
   );
   await api("patch", `/admin/users/${b3.user._id}/role`, admin.headers).send({
-    role: "staff",
-    reason: "Gate team",
+    role: "organizer",
+    reason: "Runs the Saturday shows",
   });
   await api("post", `/admin/orders/${h3.body.order._id}/refund`, admin.headers).send({
     reason: "Customer asked",

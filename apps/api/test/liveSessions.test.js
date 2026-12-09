@@ -149,7 +149,7 @@ describe("logout closes every connection of that user", () => {
     expect(await once(laptopAgain, "auth:expired")).toBeUndefined();
 
     const ids = await identities(realtime);
-    expect(ids.get(phoneAgain.id)).toEqual({ id: phone.user.id, role: "buyer" });
+    expect(ids.get(phoneAgain.id)).toEqual({ id: phone.user.id, role: "user" });
     expect(ids.get(laptopAgain.id)).toBeNull();
     const phoneGets = once(phoneAgain, "order:updated");
     const laptopGets = quietFor(laptopAgain, "order:updated");
@@ -178,7 +178,7 @@ describe("logout closes every connection of that user", () => {
     expect(phoneSocket.id).not.toBe(firstId);
     expect((await identities(realtime)).get(phoneSocket.id)).toEqual({
       id: phone.user.id,
-      role: "buyer",
+      role: "user",
     });
   });
 });
@@ -199,13 +199,16 @@ describe("role changes close every connection; the reconnect has the new permiss
     const res = await request(app)
       .patch(`${P}/admin/users/${sam.user.id}/role`)
       .set(admin.headers)
-      .send({ role: "staff", reason: "Gate team for Saturday" });
+      .send({ role: "organizer", reason: "Runs the Saturday shows" });
     expect(res.status).toBe(200);
     await Promise.all(closed);
 
-    // Same access cookie (its token still says "buyer"): the handshake reads the role now held.
+    // Same access cookie (its token still says "user"): the handshake reads the role now held.
     const again = await connect(url, sam.socketHeaders);
-    expect((await identities(realtime)).get(again.id)).toEqual({ id: sam.user.id, role: "staff" });
+    expect((await identities(realtime)).get(again.id)).toEqual({
+      id: sam.user.id,
+      role: "organizer",
+    });
   });
 
   it("approving an organizer application closes the applicant's connections", async () => {
@@ -277,12 +280,12 @@ describe("the handshake checks the session in the database", () => {
     expect(await quietFor(socket, "disconnect")).toEqual([]);
     // Even the token from before the rotation still identifies the (same, open) session.
     const again = await connect(url, sam.socketHeaders);
-    expect((await identities(realtime)).get(again.id)).toEqual({ id: sam.user.id, role: "buyer" });
+    expect((await identities(realtime)).get(again.id)).toEqual({ id: sam.user.id, role: "user" });
   });
 
   it("mid-rotation (old token claimed, new one not written yet) the session is still open", async () => {
     const { url, realtime } = await startServer();
-    const sam = await userWithAuth("buyer");
+    const sam = await userWithAuth("user");
     // The instant inside a refresh after its claim and before its insert: the family's only token
     // is revoked by rotation, but the session has not ended.
     await RefreshToken.updateMany({ familyId: sam.sid }, { $set: { revokedAt: new Date() } });
@@ -291,7 +294,7 @@ describe("the handshake checks the session in the database", () => {
     });
     expect((await identities(realtime)).get(socket.id)).toEqual({
       id: String(sam.user._id),
-      role: "buyer",
+      role: "user",
     });
     // Ending the session (endedAt) is what makes it anonymous.
     await RefreshToken.updateMany({ familyId: sam.sid }, { $set: { endedAt: new Date() } });
@@ -329,7 +332,7 @@ describe("the handshake checks the session in the database", () => {
 
   it("a token from before sessions were named (no sid) connects anonymously and is told to refresh", async () => {
     const { url, realtime } = await startServer();
-    const sam = await userWithAuth("buyer");
+    const sam = await userWithAuth("user");
     const legacy = jwt.sign({ role: "buyer" }, env.JWT_ACCESS_SECRET, {
       subject: String(sam.user._id),
       expiresIn: "5m",
@@ -412,7 +415,7 @@ describe("shared IP addresses: signed-in connections count per account", () => {
     await connect(url);
     await connect(url);
     expect(await refused(url)).toBe(true); // anonymous: the IP cap applies
-    for (let i = 0; i < 4; i++) await connect(url, cookieOf(await userWithAuth("buyer")));
+    for (let i = 0; i < 4; i++) await connect(url, cookieOf(await userWithAuth("user")));
     expect([...realtime.connectionsPerIp().values()]).toEqual([2]);
     expect(realtime.connectionsPerAccount().size).toBe(4);
     expect([...realtime.connectionsTotalPerIp().values()]).toEqual([6]);
@@ -420,25 +423,25 @@ describe("shared IP addresses: signed-in connections count per account", () => {
 
   it("one account has its own cap, across its sessions", async () => {
     const { url } = await startServer({ SOCKET_MAX_CONNECTIONS_PER_ACCOUNT: "2" });
-    const sam = await userWithAuth("buyer");
+    const sam = await userWithAuth("user");
     const phone = await openSession(sam.user);
     await connect(url, cookieOf(sam));
     await connect(url, { Cookie: `access_token=${phone.token}` });
     expect(await refused(url, cookieOf(sam))).toBe(true);
     expect(await refused(url, { Cookie: `access_token=${phone.token}` })).toBe(true);
-    await connect(url, cookieOf(await userWithAuth("buyer"))); // another account is fine
+    await connect(url, cookieOf(await userWithAuth("user"))); // another account is fine
   });
 
   it("everything from one IP has a ceiling, so accounts cannot be used to get around the cap", async () => {
     const { url } = await startServer({ SOCKET_MAX_CONNECTIONS_PER_IP_TOTAL: "3" });
-    for (let i = 0; i < 3; i++) await connect(url, cookieOf(await userWithAuth("buyer")));
-    expect(await refused(url, cookieOf(await userWithAuth("buyer")))).toBe(true);
+    for (let i = 0; i < 3; i++) await connect(url, cookieOf(await userWithAuth("user")));
+    expect(await refused(url, cookieOf(await userWithAuth("user")))).toBe(true);
     expect(await refused(url)).toBe(true);
   });
 
   it("an expired token counts as anonymous (the IP cap)", async () => {
     const { url, realtime } = await startServer({ SOCKET_MAX_CONNECTIONS_PER_IP: "1" });
-    const sam = await userWithAuth("buyer");
+    const sam = await userWithAuth("user");
     const expired = jwt.sign({ role: "buyer", sid: sam.sid }, env.JWT_ACCESS_SECRET, {
       subject: String(sam.user._id),
       expiresIn: -10,

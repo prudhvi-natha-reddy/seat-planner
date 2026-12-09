@@ -92,7 +92,7 @@ describe("1,000 simultaneous connections", () => {
     // 10 users with 10 sessions each (tabs and devices); everyone else anonymous.
     const sessions = [];
     for (let u = 0; u < SIGNED_IN_USERS; u++) {
-      const user = await userWithAuth("buyer");
+      const user = await userWithAuth("user");
       sessions.push({ user, token: user.headers.Authorization.slice(7) });
       for (let d = 1; d < 10; d++)
         sessions.push({ user, token: (await openSession(user.user)).token });
@@ -127,7 +127,7 @@ describe("1,000 simultaneous connections", () => {
         });
       }
     });
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const sentAt = performance.now();
     const held = await request(app)
       .post(`/api/v1/events/${ev.eventId}/holds`)

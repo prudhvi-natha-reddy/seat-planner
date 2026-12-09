@@ -5,6 +5,7 @@ import { startDb, stopDb, clearDb, buildApp, userWithAuth } from "./helpers.js";
 import { Order } from "../src/modules/orders/order.model.js";
 import { Ticket } from "../src/modules/tickets/ticket.model.js";
 import { SeatHold } from "../src/modules/holds/seatHold.model.js";
+import { EventStaff } from "../src/modules/staff/eventStaff.model.js";
 
 let app;
 beforeAll(async () => {
@@ -225,9 +226,17 @@ describe("organizer analytics", () => {
   it("only the event's own organizer: others 404, other roles (admins too) 403", async () => {
     const ev = await twoTierEvent();
     expect((await analytics(ev, (await userWithAuth("organizer")).headers)).status).toBe(404);
-    for (const role of ["buyer", "staff", "admin"]) {
+    for (const role of ["user", "admin"]) {
       expect((await analytics(ev, (await userWithAuth(role)).headers)).status).toBe(403);
     }
+    // The event's own gate staff get no organizer access either.
+    const gate = await userWithAuth("user");
+    await EventStaff.create({
+      eventId: ev.eventId,
+      staffId: gate.user._id,
+      assignedBy: ev.org.user._id,
+    });
+    expect((await analytics(ev, gate.headers)).status).toBe(403);
     expect((await request(app).get(`/api/v1/events/${ev.eventId}/analytics`)).status).toBe(401);
   });
 });

@@ -1,5 +1,6 @@
 import { withTransaction } from "../../lib/db.js";
 import { verifyTicketPayload } from "../../lib/hmac.js";
+import { Event } from "../events/event.model.js";
 import { EventStaff } from "../staff/eventStaff.model.js";
 import { Ticket } from "../tickets/ticket.model.js";
 import { describeTickets } from "../tickets/tickets.service.js";
@@ -9,7 +10,8 @@ import { ScanLog } from "./scanLog.model.js";
  * Decides one scan. Everything happens here on the server: the browser only sends the text it read
  * from the QR code, so a modified scanner page cannot let anyone in.
  *
- * Order of checks: staff assignment, signature, ticket, event, status. The decisive step is a
+ * Order of checks: staff assignment (active: the event is not cancelled, D2), signature, ticket,
+ * event, status. The decisive step is a
  * conditional update `{ _id, status: VALID } -> USED`. Inside a transaction, two simultaneous scans
  * of the same ticket both try to write that one document: MongoDB lets one commit and gives the
  * other a write conflict, `withTransaction` re-runs it, and the re-run sees USED, so exactly one
@@ -19,7 +21,9 @@ import { ScanLog } from "./scanLog.model.js";
  *                     usedAt?: Date }>}
  */
 async function decide(session, { staffId, eventId, ticketId, now }) {
-  const assigned = await EventStaff.exists({ eventId, staffId }).session(session);
+  const assigned =
+    (await EventStaff.exists({ eventId, staffId }).session(session)) &&
+    (await Event.exists({ _id: eventId, status: { $ne: "cancelled" } }).session(session));
   if (!assigned) return { result: "WRONG_EVENT", reason: "NOT_ASSIGNED" };
   if (!ticketId) return { result: "INVALID", reason: "BAD_CODE" };
 
@@ -84,9 +88,15 @@ export async function scanTicket({ staff, eventId, payload, env, now = new Date(
   return response;
 }
 
-/** A staff member's own scans, newest first. */
-export async function listMyScans(staff, { eventId, page, limit }) {
-  const filter = { staffId: staff.id, ...(eventId ? { eventId } : {}) };
+/**
+ * A user's own scans, newest first, for the events they can still work the gate for (D5): scans
+ * at events they were removed from, or that were cancelled, are not listed.
+ * @param {import("mongoose").Types.ObjectId[]} gateEventIds from requireGateAccess
+ */
+export async function listMyScans(staff, { eventId, page, limit }, gateEventIds) {
+  const allowed = gateEventIds.map(String);
+  if (eventId && !allowed.includes(String(eventId))) return { page, hasMore: false, scans: [] };
+  const filter = { staffId: staff.id, eventId: eventId ?? { $in: gateEventIds } };
   const rows = await ScanLog.find(filter)
     .sort({ scannedAt: -1, _id: -1 })
     .skip((page - 1) * limit)

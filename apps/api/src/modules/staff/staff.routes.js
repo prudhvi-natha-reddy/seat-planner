@@ -46,7 +46,7 @@ export function createStaffRouter({ env }) {
   router.get(
     "/me/assignments",
     auth,
-    requireRole("staff"),
+    requireRole("user"),
     wrap(async (req, res) => {
       res.json({ events: await staffService.assignmentsFor(req.user) });
     }),

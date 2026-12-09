@@ -66,7 +66,7 @@ const refundWebhook = (payment, status, id = "rfnd_extra0000001") =>
 /** A buyer's order paid once by the Checkout callback, plus a second captured payment for it. */
 async function paidTwice() {
   const ev = await createPublishedEvent(app);
-  const buyer = await userWithAuth("buyer");
+  const buyer = await userWithAuth("user");
   const held = await request(app)
     .post(`${P}/events/${ev.eventId}/holds`)
     .set(buyer.headers)

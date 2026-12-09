@@ -22,7 +22,7 @@ export function createOrdersRouter({ env }) {
   router.delete(
     "/orders/:id/hold",
     auth,
-    requireRole("buyer"),
+    requireRole("user"),
     wrap(async (req, res) => {
       const order = await ordersService.getOwnedOrder(req.params.id, req.user);
       res.json({ order: await releaseHold(order), serverNow: new Date().toISOString() });

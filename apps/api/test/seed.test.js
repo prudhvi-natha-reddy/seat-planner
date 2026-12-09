@@ -35,13 +35,13 @@ describe("seed script", () => {
     expect(res.body.user.role).toBe("organizer");
   });
 
-  it("demo staff can log in and is assigned to the demo event; tiers keep their order", async () => {
+  it("demo gate staff (a user account) can log in and is assigned to the demo event; tiers keep their order", async () => {
     const app = buildApp();
     const event = await seedDemoEvent();
     const login = await request(app)
       .post("/api/v1/auth/login")
       .send({ email: DEMO_STAFF.email, password: DEMO_STAFF.password });
-    expect(login.body.user.role).toBe("staff");
+    expect(login.body.user.role).toBe("user");
     const cookie = login.headers["set-cookie"].map((c) => c.split(";")[0]).join("; ");
     const mine = await request(app).get("/api/v1/me/assignments").set("Cookie", cookie);
     expect(mine.body.events.map((e) => e._id)).toEqual([String(event._id)]);

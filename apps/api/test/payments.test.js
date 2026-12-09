@@ -83,7 +83,7 @@ const liveTickets = (filter) => Ticket.countDocuments({ isLive: true, ...filter 
 /** A buyer holding `n` seats of a fresh event. */
 async function held(n = 2, event) {
   const ev = event ?? (await createPublishedEvent(app));
-  const buyer = await userWithAuth("buyer");
+  const buyer = await userWithAuth("user");
   const res = await hold(buyer, ev.eventId, ev.seatIds.slice(0, n));
   expect(res.status).toBe(201);
   return { ...ev, buyer, order: res.body.order };
@@ -152,7 +152,7 @@ describe("checkout", () => {
 
   it("only the owner, only while the hold lasts, only for buyers", async () => {
     const h = await held(1);
-    const other = await userWithAuth("buyer");
+    const other = await userWithAuth("user");
     expect((await checkout(other, h.order._id)).status).toBe(404);
     const org = await userWithAuth("organizer");
     expect((await checkout(org, h.order._id)).status).toBe(403);
@@ -300,7 +300,7 @@ describe("Checkout callback: signature verified on the server", () => {
   it("other users cannot confirm someone else's order", async () => {
     const c = await checkedOut(1);
     const body = rzp.checkoutResponse(rzp.pay(c.checkout.providerOrderId));
-    const intruder = await userWithAuth("buyer");
+    const intruder = await userWithAuth("user");
     expect((await confirm(intruder, c.order._id, body)).status).toBe(404);
   });
 });
@@ -672,7 +672,7 @@ describe("expiry vs payment", () => {
       orderId: c.order._id, // any order; what matters is the live ticket on the seat
       eventId: c.eventId,
       seatId: c.seatIds[1],
-      userId: (await userWithAuth("buyer")).user._id,
+      userId: (await userWithAuth("user")).user._id,
     });
     const res = await deliver(
       rzp.webhook("payment.captured", { payment: rzp.pay(c.checkout.providerOrderId) }),

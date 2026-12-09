@@ -37,8 +37,9 @@ export async function listUsers({ q, role, page, limit }) {
  *  - the platform is never left without an admin, even when two admins demote each other at the
  *    same moment (see roleGuard.model.js); the acting admin must also still BE an admin when the
  *    transaction runs, since they may have just been demoted themselves;
- *  - demoting a staff member removes their event assignments.
- * Staff are always existing accounts promoted here: admins never create accounts or passwords.
+ *  - an account leaving the `user` role loses its gate assignments (D4, agreed 2026-12-09): only
+ *    `user` accounts work the gate (D1).
+ * Admins never create accounts or passwords.
  * The new role reaches the person's access token at its next refresh (requireAdmin re-checks admin
  * access on every request, so a removed admin loses access at once). Their live-update connections
  * are closed after the commit; they reconnect at once and the handshake reads the new role.
@@ -78,7 +79,7 @@ export async function changeRole(admin, userId, { role, reason }) {
       }
     }
     let removedAssignments = 0;
-    if (user.role === "staff") {
+    if (user.role === "user") {
       removedAssignments = (await EventStaff.deleteMany({ staffId: userId }, { session }))
         .deletedCount;
     }

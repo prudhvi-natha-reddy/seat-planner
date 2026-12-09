@@ -45,7 +45,7 @@ describe("priceItems (unit)", () => {
 describe("POST /events/:id/holds", () => {
   it("creates a PENDING order with a server-computed total (client totals are ignored)", async () => {
     const { eventId, seatIds } = await createPublishedEvent(app);
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const res = await hold(buyer.headers, eventId, { seatIds: seatIds.slice(0, 2), totalCents: 1 });
     expect(res.status).toBe(201);
     expect(res.body.order).toMatchObject({ status: "PENDING", totalCents: 300000 });
@@ -54,7 +54,7 @@ describe("POST /events/:id/holds", () => {
 
   it("freezes prices in the order: later section price edits do not change it", async () => {
     const { eventId, seatIds, sectionId } = await createPublishedEvent(app);
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const { order } = (await hold(buyer.headers, eventId, { seatIds: [seatIds[0]] })).body;
     await Section.updateOne({ _id: sectionId }, { priceCents: 999 });
     expect((await Order.findById(order._id).lean()).items[0].priceCents).toBe(150000);
@@ -63,7 +63,7 @@ describe("POST /events/:id/holds", () => {
   it("validates input: 0 seats, 7 seats, duplicates, foreign seats", async () => {
     const { eventId, seatIds } = await createPublishedEvent(app);
     const other = await createPublishedEvent(app);
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     expect((await hold(buyer.headers, eventId, { seatIds: [] })).status).toBe(400);
     expect((await hold(buyer.headers, eventId, { seatIds: seatIds.slice(0, 7) })).status).toBe(400);
     expect((await hold(buyer.headers, eventId, { seatIds: [seatIds[0], seatIds[0]] })).status).toBe(
@@ -79,7 +79,7 @@ describe("POST /events/:id/holds", () => {
       salesOpenAt: new Date(Date.now() + 10 * DAY),
       salesCloseAt: new Date(Date.now() + 20 * DAY),
     });
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     expect((await hold(org.headers, eventId, { seatIds: [seatIds[0]] })).status).toBe(403);
     const notOpen = await hold(buyer.headers, closed.eventId, { seatIds: [closed.seatIds[0]] });
     expect(notOpen.status).toBe(409);
@@ -90,8 +90,8 @@ describe("POST /events/:id/holds", () => {
 describe("GET /orders/:id", () => {
   it("owner can read (with serverNow); another user gets 404; malformed id 404; anonymous 401", async () => {
     const { eventId, seatIds } = await createPublishedEvent(app);
-    const a = await userWithAuth("buyer");
-    const b = await userWithAuth("buyer");
+    const a = await userWithAuth("user");
+    const b = await userWithAuth("user");
     const { order } = (await hold(a.headers, eventId, { seatIds: [seatIds[0]] })).body;
     const mine = await request(app).get(`/api/v1/orders/${order._id}`).set(a.headers);
     expect(mine.status).toBe(200);

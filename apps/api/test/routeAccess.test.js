@@ -6,13 +6,19 @@ import request from "supertest";
 import mongoose from "mongoose";
 import { startDb, stopDb, buildApp, userWithAuth, createPublishedEvent } from "./helpers.js";
 import { Ticket } from "../src/modules/tickets/ticket.model.js";
+import { EventStaff } from "../src/modules/staff/eventStaff.model.js";
 
-const ROLES = ["buyer", "organizer", "staff", "admin"];
+/**
+ * Who calls (Upgrade U1): the three roles, plus "gate", a `user` with an active gate assignment.
+ * Gate access is not a role (D1, D2, D5): a plain `user` is refused on gate routes.
+ */
+const SUBJECTS = ["user", "gate", "organizer", "admin"];
+const USER = ["user", "gate"];
 const P = "/api/v1";
 
 /**
  * Who may call each route. public: anyone (webhooks authenticate by signature, auth routes by
- * password or cookie); any: any signed-in account (ownership still applies); otherwise the roles.
+ * password or cookie); any: any signed-in account (ownership still applies); otherwise the subjects.
  */
 const POLICY = {
   "GET /healthz": "public",
@@ -35,20 +41,20 @@ const POLICY = {
   [`DELETE ${P}/events/:id/sections/:sectionId`]: ["organizer"],
   [`POST ${P}/events/:id/seat-map`]: ["organizer"],
   [`POST ${P}/events/:id/publish`]: ["organizer"],
-  [`POST ${P}/events/:id/holds`]: ["buyer"],
+  [`POST ${P}/events/:id/holds`]: USER,
   [`GET ${P}/events/:id/staff`]: ["organizer"],
   [`POST ${P}/events/:id/staff`]: ["organizer"],
   [`DELETE ${P}/events/:id/staff/:staffId`]: ["organizer"],
-  [`GET ${P}/me/assignments`]: ["staff"],
+  [`GET ${P}/me/assignments`]: USER, // a user with no assignment gets an empty list
   [`GET ${P}/orders/:id`]: "any",
-  [`DELETE ${P}/orders/:id/hold`]: ["buyer"],
-  [`POST ${P}/orders/:id/checkout`]: ["buyer"],
-  [`POST ${P}/orders/:id/payment`]: ["buyer"],
+  [`DELETE ${P}/orders/:id/hold`]: USER,
+  [`POST ${P}/orders/:id/checkout`]: USER,
+  [`POST ${P}/orders/:id/payment`]: USER,
   [`GET ${P}/me/tickets`]: "any",
   [`GET ${P}/tickets/:id/qr`]: "any",
-  [`POST ${P}/scan`]: ["staff"],
-  [`GET ${P}/me/scans`]: ["staff"],
-  [`POST ${P}/me/organizer-application`]: ["buyer"],
+  [`POST ${P}/scan`]: ["gate"],
+  [`GET ${P}/me/scans`]: ["gate"],
+  [`POST ${P}/me/organizer-application`]: USER,
   [`GET ${P}/me/organizer-application`]: "any",
   [`GET ${P}/admin/stats`]: ["admin"],
   [`GET ${P}/admin/users`]: ["admin"],
@@ -105,7 +111,14 @@ const users = {};
 beforeAll(async () => {
   await startDb();
   app = buildApp();
-  for (const role of ROLES) users[role] = await userWithAuth(role);
+  for (const role of ["user", "organizer", "admin"]) users[role] = await userWithAuth(role);
+  users.gate = await userWithAuth("user");
+  const ev = await createPublishedEvent(app);
+  await EventStaff.create({
+    eventId: ev.eventId,
+    staffId: users.gate.user._id,
+    assignedBy: ev.org.user._id,
+  });
 });
 afterAll(stopDb);
 
@@ -127,23 +140,36 @@ describe("role authorization", () => {
     }
   });
 
-  it("every role-limited route refuses every other role with 403, admins included", async () => {
+  it("every role-limited route refuses every other caller with 403, admins included", async () => {
     let checked = 0;
     for (const [route, rule] of protectedRoutes) {
       if (rule === "any") continue;
-      for (const role of ROLES.filter((r) => !rule.includes(r))) {
-        const res = await call(app, route, users[role].headers);
-        expect(res.status, `${role} -> ${route}`).toBe(403);
-        expect(res.body.error.code, `${role} -> ${route}`).toBe("FORBIDDEN");
+      for (const who of SUBJECTS.filter((s) => !rule.includes(s))) {
+        const res = await call(app, route, users[who].headers);
+        expect(res.status, `${who} -> ${route}`).toBe(403);
+        expect(res.body.error.code, `${who} -> ${route}`).toBe("FORBIDDEN");
         checked += 1;
       }
     }
-    // The loop really ran: every role-limited route against each role it excludes (96 today).
+    // The loop really ran: every role-limited route against each caller it excludes (90 since U1,
+    // 96 before: `user` and `gate` share the user routes; the positive check below is new).
     const expected = protectedRoutes
       .filter(([, rule]) => rule !== "any")
-      .reduce((n, [, rule]) => n + ROLES.length - rule.length, 0);
+      .reduce((n, [, rule]) => n + SUBJECTS.length - rule.length, 0);
     expect(checked).toBe(expected);
-    expect(checked).toBeGreaterThanOrEqual(96);
+    expect(checked).toBeGreaterThanOrEqual(90);
+  });
+
+  it("every protected route lets in each caller it lists (whatever the answer, never 401 or 403)", async () => {
+    let checked = 0;
+    for (const [route, rule] of protectedRoutes) {
+      for (const who of rule === "any" ? SUBJECTS : rule) {
+        const res = await call(app, route, users[who].headers);
+        expect([401, 403], `${who} -> ${route}: ${res.status}`).not.toContain(res.status);
+        checked += 1;
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(50);
   });
 });
 
@@ -181,8 +207,8 @@ describe("resource ownership: another account's resources are 404, never 403 or 
       ],
       ["post", `/events/${id}/publish`],
       ["get", `/events/${id}/staff`],
-      ["post", `/events/${id}/staff`, { email: users.staff.user.email }],
-      ["delete", `/events/${id}/staff/${users.staff.user._id}`],
+      ["post", `/events/${id}/staff`, { email: users.gate.user.email }],
+      ["delete", `/events/${id}/staff/${users.gate.user._id}`],
     ];
     for (const [method, path, body] of cases) {
       const res = await send(method, path, other.headers, body);
@@ -194,10 +220,10 @@ describe("resource ownership: another account's resources are 404, never 403 or 
     expect(mine.body.sections.map((s) => s.name)).toEqual(["A"]);
   });
 
-  it("buyer routes: another buyer's order and ticket", async () => {
+  it("user routes: another user's order and ticket", async () => {
     const { eventId, seatIds } = await createPublishedEvent(app);
-    const owner = await userWithAuth("buyer");
-    const other = await userWithAuth("buyer");
+    const owner = await userWithAuth("user");
+    const other = await userWithAuth("user");
     const held = await request(app)
       .post(`${P}/events/${eventId}/holds`)
       .set(owner.headers)

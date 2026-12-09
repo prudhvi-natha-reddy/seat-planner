@@ -11,7 +11,7 @@ function NavItems({ me, onLogout, loggingOut, vertical }) {
       <NavLink to="/" end className={linkClass}>
         Shows
       </NavLink>
-      {me?.role === "buyer" && (
+      {me?.role === "user" && (
         <>
           <NavLink to="/tickets" className={linkClass}>
             My tickets
@@ -31,7 +31,7 @@ function NavItems({ me, onLogout, loggingOut, vertical }) {
           Admin
         </NavLink>
       )}
-      {me?.role === "staff" && (
+      {me?.role === "user" && me.gate?.events > 0 && (
         <NavLink to="/staff" className={linkClass}>
           My gates
         </NavLink>

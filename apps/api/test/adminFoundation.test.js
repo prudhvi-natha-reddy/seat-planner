@@ -49,7 +49,7 @@ describe("requireAdmin re-checks the account on every request", () => {
 
   it("a demoted admin is refused at once, although their token still says admin", async () => {
     const admin = await userWithAuth("admin");
-    await User.updateOne({ _id: admin.user._id }, { role: "buyer" });
+    await User.updateOne({ _id: admin.user._id }, { role: "user" });
     expect((await get(admin.headers)).status).toBe(403);
   });
 
@@ -57,7 +57,7 @@ describe("requireAdmin re-checks the account on every request", () => {
     const gone = await userWithAuth("admin");
     await User.deleteOne({ _id: gone.user._id });
     expect((await get(gone.headers)).status).toBe(401);
-    for (const role of ["buyer", "organizer", "staff"]) {
+    for (const role of ["user", "organizer"]) {
       expect((await get((await userWithAuth(role)).headers)).status).toBe(403);
     }
     expect((await get()).status).toBe(401);
@@ -76,7 +76,7 @@ describe("no admin bypass on buyer and organizer routes", () => {
 
   it("an admin cannot read, release or pay a buyer's order through buyer routes", async () => {
     const ev = await createPublishedEvent(app);
-    const buyer = await userWithAuth("buyer");
+    const buyer = await userWithAuth("user");
     const order = (
       await api("post", `/events/${ev.eventId}/holds`, buyer.headers).send({
         seatIds: [ev.seatIds[0]],

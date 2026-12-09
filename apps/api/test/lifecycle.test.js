@@ -124,8 +124,8 @@ describe("graceful shutdown", () => {
 
     // A buyer who has opened checkout, and a second buyer about to.
     const ev = await createPublishedEvent(http);
-    const b1 = await userWithAuth("buyer");
-    const b2 = await userWithAuth("buyer");
+    const b1 = await userWithAuth("user");
+    const b2 = await userWithAuth("user");
     const hold = (b, seats) =>
       request(http)
         .post(`/api/v1/events/${ev.eventId}/holds`)
@@ -217,7 +217,7 @@ describe("graceful shutdown", () => {
     await users.insertOne({
       email: "staff@demo.test",
       name: "Demo",
-      role: "staff",
+      role: "user",
       passwordHash: "x",
     });
     cleanups.push(() => users.deleteOne({ email: "staff@demo.test" }));

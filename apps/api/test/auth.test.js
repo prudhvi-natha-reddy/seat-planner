@@ -30,12 +30,12 @@ const asBrowser = (res) => {
 };
 
 describe("register / login", () => {
-  it("registers a buyer, ignoring any role in the body", async () => {
+  it("registers a user, ignoring any role in the body", async () => {
     const res = await request(app)
       .post("/api/v1/auth/register")
       .send({ ...creds, role: "admin" });
     expect(res.status).toBe(201);
-    expect(res.body.user.role).toBe("buyer");
+    expect(res.body.user.role).toBe("user");
     expect(res.body.user).not.toHaveProperty("passwordHash");
     const stored = await User.findOne({ email: creds.email });
     expect(stored.passwordHash).toMatch(/^\$argon2/);
@@ -82,7 +82,7 @@ describe("register / login", () => {
     expect(wrong.body).toEqual(unknown.body);
   });
 
-  it.each(["buyer", "organizer", "staff", "admin"])("login works for role %s", async (role) => {
+  it.each(["user", "organizer", "admin"])("login works for role %s", async (role) => {
     await User.create({
       email: `${role}@example.com`,
       name: role,

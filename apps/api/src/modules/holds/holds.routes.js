@@ -15,7 +15,7 @@ export function createHoldsRouter({ env, limiters }) {
   router.post(
     "/events/:id/holds",
     authenticate(env.JWT_ACCESS_SECRET),
-    requireRole("buyer"),
+    requireRole("user"),
     // Before validation, so malformed floods are counted too.
     rateLimit(limiters.holdsPerUser, (req) => req.user.id),
     rateLimit(limiters.holdsPerIp, (req) => req.ip),

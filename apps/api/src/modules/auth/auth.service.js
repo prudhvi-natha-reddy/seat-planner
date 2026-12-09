@@ -79,7 +79,8 @@ export function createAuthService(env) {
 
   return {
     async register({ email, password, name }) {
-      // Public registration can only ever create buyers; elevated roles are granted out-of-band.
+      // Public registration only ever creates `user` accounts; elevated roles are granted
+      // out-of-band (an approved organizer application, or an admin).
       if (demoBlocked(email)) {
         throw new AppError(400, "EMAIL_NOT_ALLOWED", "This email address cannot be used");
       }
@@ -87,7 +88,7 @@ export function createAuthService(env) {
         const user = await User.create({
           email,
           name,
-          role: "buyer",
+          role: "user",
           passwordHash: await argon2.hash(password),
         });
         return startSession(user);
