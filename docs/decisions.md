@@ -1438,3 +1438,38 @@ and nothing of Phase 10 is started. The conditions, as given, and where each is 
   - the index's uniqueness.
 - **No backfill:** nothing has run in production. In development databases, duplicates recorded
   before this step stay findable through their jobs until those age out.
+
+## Upgrade U0: baseline and protection (2026-12-09)
+
+The upgrade (three roles, navigation, event search, public pages, PDF tickets, booking pages) is
+labelled U0 to U8 here, so it does not clash with Phases 1 to 10 above. The audit
+(`Seat-Planner-AUDIT-2026-12-09.md`) and the plan (`Seat-Planner-UPGRADE-PLAN-2026-12-09.md`) are
+kept outside the repository. **Approved on 2026-12-09: U0 only.** U1 onwards and decisions D1 to
+D33 in the plan are not approved. Phase 9 steps 7 to 10 are still approved and not built.
+
+- **Baseline, before any upgrade change** (commit `f758454`, Node 22, Windows): `pnpm lint`
+  passes; `pnpm test` gives 449 passing tests, 0 failures: API 34 files and 362 tests, web 13 files
+  and 87 tests. E2E scripts were not run. This is the regression baseline for every later phase.
+- **Tag:** local tag `upgrade-baseline` at `f758454` (not pushed). Created only because no tag of
+  that name existed.
+- **Invariants test** (`apps/api/test/invariants.test.js`, 21 tests). It pins, in one place, what
+  the upgrade must not weaken. It reads the indexes back from MongoDB after the startup index sync,
+  not from the schemas:
+  - definitions, key and options and partial filter, of `uniq_hold_per_seat`,
+    `uniq_live_ticket_per_seat`, `uniq_user_idempotency_key`, `uniq_active_hold_per_user_event`,
+    `uniq_provider_order`, `uniq_extra_payment`, `uniq_provider_event`, `uniq_outbox_dedupe`,
+    `uniq_purchase_count`, the seats' unique `{eventId, rowLabel, seatNumber}` and
+    `uniq_staff_per_event`;
+  - `processedwebhooks`: unique by `_id`, no TTL index (kept forever);
+  - enforcement by the database: a second hold on a seat, a second live ticket (a cancelled one does
+    not block resale), a second active order per user and event, a repeated idempotency key;
+  - the audit log's append-only guards, every update, replace, delete, bulk and save path;
+  - the QR payload format: a known answer computed with `openssl`, independently of `lib/hmac.js`;
+    the QR endpoint and the ticket email use the same signing; an issued payload still verifies.
+- **Mutation check:** three safeguards changed in turn, all caught, each source file restored from
+  `HEAD`: the QR message prefix (`ticket:`), the live-ticket index's partial filter, and the audit
+  log's `deleteMany` guard.
+- **After U0:** `pnpm lint` passes; `pnpm test` gives 470 passing tests, 0 failures: API 35 files
+  and 383 tests (362 + 21), web 13 files and 87 tests.
+- **Unchanged:** no application code, dependency, data or migration. The only changes are the
+  new test file and this entry.
