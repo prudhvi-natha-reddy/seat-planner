@@ -19,7 +19,7 @@ pnpm dev:api:memory   # API on :4000, in-memory MongoDB replica set, demo event,
 pnpm dev:web          # Vite on :5173, proxies /api and /socket.io (live updates) to the API
 ```
 
-Open http://localhost:5173, register a buyer, open the demo event, pick seats and hold them. The order
+Open http://localhost:5173, sign up, open the demo event, pick seats and hold them. The order
 page shows a 5-minute countdown. Press **Pay**: in Razorpay's test checkout choose **Netbanking**, any
 bank, then **Success** on the test bank page (or **Failure** to see a declined payment). Your tickets
 appear under **My tickets** with their QR codes, and the email is saved as an `.eml` file in
@@ -28,17 +28,25 @@ appear under **My tickets** with their QR codes, and the email is saved as an `.
 Open the same event in a second browser (or a private window): seats held, sold or released in one
 show up in the other within a second.
 Demo logins (password `demo-password-123` for all three): organizer `organizer@demo.test`, gate staff
-`staff@demo.test`, admin `admin@demo.test`.
+`staff@demo.test` (a `user` account the organizer added to the demo event's staff list), admin
+`admin@demo.test`.
+
+There are three roles: `user`, `organizer` and `admin`. Gate access is not a role: an organizer adds
+user accounts to their own events' staff lists. See `docs/roles.md`. A database created before
+2026-12-09 has the old roles (`buyer`, `staff`) and needs the one-off migration in
+`docs/migrations.md` (the API refuses to start in production until it has run).
 
 ### Try the gate, analytics and the support desk
 
-- **Gate:** log in as `staff@demo.test`, open **My gates** → **Open scanner**. On a phone the camera
+- **Gate:** log in as `staff@demo.test`, open **My gates** → **Open scanner**. (**My gates** appears
+  for user accounts on at least one event's staff list.) On a phone the camera
   reads the ticket's QR code (cameras need HTTPS or localhost; over plain HTTP on a LAN use manual
   entry: read the code with any QR reader app and paste the text). First scan: valid; again: already
   used.
 - **Analytics:** log in as `organizer@demo.test`, **My events** → **Sales & analytics**.
-- **Support desk:** log in as `admin@demo.test`, **Admin**: approve organizer applications (buyers
-  apply under **Organize**), change roles (staff are existing accounts promoted here), find any order
+- **Support desk:** log in as `admin@demo.test`, **Admin**: approve organizer applications (users
+  apply under **Organize**), change roles (user, organizer, admin; making a user an organizer or admin
+  removes them from every event's staff list), find any order
   by id, email or Razorpay id, release a stuck hold, refund a whole order, retry a failed refund.
   Every action needs a written reason and appears in the audit log.
 

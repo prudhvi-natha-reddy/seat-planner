@@ -184,7 +184,9 @@ async function organizerFlow(device) {
 async function staffFlow(device) {
   const { context, page, shot } = await openPage(device);
   await logIn(page, "staff@demo.test");
-  await page.waitForURL(`${BASE}/staff`);
+  // Since U1 gate staff are user accounts and land on the home page; their gates are at /staff.
+  await page.waitForURL(`${BASE}/`);
+  await page.goto(`${BASE}/staff`);
   await page.locator("main li").first().waitFor();
   await shot("16-staff-home", true);
   await context.close();

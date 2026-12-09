@@ -1501,3 +1501,76 @@ approved.
 - **D7.** Seat holds, checkout, payment and "Apply to organize" require role `user`. Organizers
   still cannot buy.
 - **D12.** Error code `NOT_A_BUYER` becomes `NOT_A_USER`. Other error codes keep their names.
+
+### U1 build (2026-12-09)
+
+Built in three commits, the full lint and test run after each, plus mutation checks of every new
+safeguard. No migration was run on any real database. The e2e scripts were updated but not run
+(decision D33, whether to run them, is still open).
+
+- **Step 1: three roles and gate access.**
+  - Shared: `ROLES = ["user", "organizer", "admin"]`, `LEGACY_ROLE_MAP`, `normalizeRole`.
+  - Sign-up creates `user`. Seat holds, checkout, payment and "Apply to organize" need `user` (D7).
+  - Gate: `requireGateAccess` on `POST /scan` and `GET /me/scans` (D5). The rate limit runs before
+    it, so a flood costs no database reads. Inside the scan transaction an assignment counts only
+    while the event is not cancelled (D2). The scan decision itself (conditional `VALID → USED`
+    and the log row in one transaction) is unchanged.
+  - Staff list: only `user` accounts, same 404 otherwise (D1, D3). Role change and application
+    approval delete the account's assignments in their transaction and count them in the audit
+    record (D4). `NOT_A_USER` (D12).
+  - Web: route guards (`RequireGate` for the gate pages), the "My gates" link only for users with
+    a gate, "Make organizer" warnings, legacy role names labelled in the audit view (D6). The
+    navigation design is unchanged (U2).
+- **Step 2: the migration and the start-up check** (D6). `rolemigrations`, `migrate-roles.js`
+  (`--dry-run` by default, `--apply`, `--rollback`), `docs/migrations.md`.
+- **Step 3: docs and e2e.** `docs/roles.md`, `docs/migrations.md`, SR-29 (D3) in
+  `docs/security-review.md`, the spec, the README; `e2e/gate.mjs`, `e2e/admin.mjs` and
+  `e2e/screenshots.mjs` follow the new roles.
+
+#### Proposed for approval: choices made while building U1 (P1 to P6)
+
+None of these is covered by D1 to D7 or D12. Each is built, tested and marked "pending approval" in
+the spec.
+
+- **P1. `GET /me` adds `gate: { events: n }`**, the number of events the account can work the gate
+  for, so the web app knows whether to show its gate pages. Login and sign-up responses are
+  unchanged; the web app reads `/me` once more after them.
+- **P2. Start-up check.** In production the API refuses to start while any account has `buyer` or
+  `staff`; in development it starts and logs a warning naming the migration.
+- **P3. Legacy names in access tokens.** A token issued before the migration (at most 15 minutes
+  old) that says `buyer` or `staff` reads as `user`. Unknown names match nothing.
+- **P4. `GET /me/assignments` is open to every `user` account** and returns an empty list when
+  there is no assignment (before U1 it was staff-only). Organizers and admins get 403.
+- **P5. Gate routes read the role from the database**, not from the token, as admin routes
+  already do. Found while building D4: an organizer adding a user at the same moment as that user's
+  promotion could leave an assignment on an organizer account, usable for up to 15 minutes. With
+  the role read on every gate request, such a leftover assignment gives no access.
+- **P6. Where gate staff land after logging in.** Before U1, `staff` accounts landed on My gates.
+  Gate staff are now `user` accounts and land on the home page like every user, with "My gates" in
+  the navigation. Landing pages are part of the U2 navigation design (D8 to D11).
+
+#### Tests
+
+- **Rewritten, not removed** (the approved decisions change what they assert): `organizer.test.js`
+  (staff-list emails, D1), `admin.test.js` (role change and approval remove assignments, D4;
+  `NOT_A_USER`, D12; three-role validation), `scan.test.js` (unassigned users, D5),
+  `routeAccess.test.js` and `roles.test.js` (the matrix), `liveSessions.test.js` (role change closes
+  sockets), `seed.test.js` (the demo gate account). About 150 other lines only rename `buyer` and
+  `staff` fixtures to `user`. `adminFoundation.test.js` keeps its `{ from: "buyer", to: "staff" }`
+  audit data on purpose (legacy data in an append-only log).
+- **Route matrix:** 90 "excluded caller gets 403" checks (96 before: `user` and a user with a gate
+  share the user routes), plus a new check in the other direction: every caller a route lists
+  gets past authorization.
+- **New:** event-specific gate access (6, in `scan.test.js`), the migration (11,
+  `roleMigration.test.js`), the start-up check (2, `lifecycle.test.js`), legacy token names
+  (`roles.test.js`), D4 for approvals (`admin.test.js`), legacy audit labels and the role-change
+  warning (web).
+- **Mutation checks:** 13 safeguards removed in turn, all caught, each file restored:
+  - gate middleware: the database role check; removed from `/scan`;
+  - D2: the cancelled-event filter, in the helper and inside the scan transaction;
+  - D5: the scan-history filter;
+  - D1: the role filter of the staff-list form;
+  - D4: assignment removal on role change and on approval;
+  - legacy token mapping;
+  - migration: the conditional update on the old role; the record; the rollback's
+    "changed since" guard; the production start-up refusal.

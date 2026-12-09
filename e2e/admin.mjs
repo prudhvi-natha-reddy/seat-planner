@@ -3,7 +3,8 @@
 //
 //   1. A buyer applies to organize; the demo admin approves it (with a reason); the buyer switches
 //      to their organizer account without logging out.
-//   2. The admin finds another account and makes it staff.
+//   2. The admin finds another account and makes it an organizer (gate access is not a role since
+//      U1: organizers assign user accounts to their events).
 //   3. A third buyer pays for a seat through Razorpay's TEST-mode Checkout; the admin finds the order
 //      by the buyer's email and refunds the whole order. The outbox asks Razorpay for the refund.
 //   4. The audit log lists all three actions with their reasons; the admin cannot buy tickets.
@@ -87,7 +88,7 @@ await applicant.page.waitForURL(`${BASE}/organizer`);
 await applicant.page.getByRole("heading", { name: "Your events" }).waitFor();
 console.log("the applicant switched to their organizer account without logging out");
 
-// --- 2. Promote an existing account to staff -------------------------------------------------------
+// --- 2. Change an existing account's role ----------------------------------------------------------
 const gateEmail = `gate-${stamp}@example.com`;
 const gate = await open("gate");
 await register(gate.page, "Gita Gatekeeper", gateEmail);
@@ -95,13 +96,13 @@ await ap.getByRole("button", { name: "Users" }).click();
 await ap.getByLabel("Search").fill(gateEmail);
 await ap.getByRole("button", { name: "Search" }).click();
 const row = ap.locator("li", { hasText: gateEmail });
-await row.getByLabel(`New role for ${gateEmail}`).selectOption("staff");
-await withReason(row, "Make staff", "Working the Friday gate");
+await row.getByLabel(`New role for ${gateEmail}`).selectOption("organizer");
+await withReason(row, "Make organizer", "Runs the Friday shows");
 await ap
   .locator("li", { hasText: gateEmail })
-  .getByText(/^staff ·/)
+  .getByText(/^organizer ·/)
   .waitFor();
-console.log("admin made an existing account staff");
+console.log("admin made an existing account an organizer");
 
 // --- 3. A paid order, refunded by support ----------------------------------------------------------
 const buyer = await open("buyer");

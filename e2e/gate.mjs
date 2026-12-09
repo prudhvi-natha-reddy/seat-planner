@@ -3,7 +3,7 @@
 //   -> e2e/screenshots/gate-*.png
 //
 //   1. A buyer pays for one seat through Razorpay's TEST-mode Checkout (no real money moves).
-//   2. The demo staff account opens the scanner for the demo event. Headless Chromium has no camera,
+//   2. The demo gate staff account (a user assigned to the demo event) opens its scanner. Headless Chromium has no camera,
 //      so the page must say so and offer manual entry: that is the path exercised here.
 //   3. The ticket's code is entered: VALID. Again: ALREADY_USED. An edited code: INVALID.
 //      Recent scans lists all three.
@@ -102,8 +102,9 @@ await sp.goto(`${BASE}/login`);
 await sp.getByLabel("Email").fill(STAFF.email);
 await sp.getByLabel("Password", { exact: true }).fill(STAFF.password);
 await sp.getByRole("button", { name: /^log in$/i }).click();
-// Staff land on their gates after logging in.
-await sp.waitForURL((url) => url.pathname === "/staff");
+// Since U1 gate staff are user accounts and land on the home page; their gates are at /staff.
+await sp.waitForURL((url) => url.pathname === "/");
+await sp.goto(`${BASE}/staff`);
 await sp.getByRole("link", { name: "Open scanner" }).first().click();
 await sp.waitForURL(new RegExp(`/staff/events/${eventId}/scan$`));
 await sp.getByText("Camera unavailable").waitFor({ timeout: 15_000 });

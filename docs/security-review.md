@@ -44,6 +44,7 @@ retention) is in "Reference" at the end.
 | SR-26 | Low      | Inline styles allowed on every page                         | Fixed (step 5): order page only   |
 | SR-27 | Low      | A development-mode build kept the demo hint                 | Fixed (step 5)                    |
 | SR-28 | Low      | Login and sign-up budget shared behind one IP               | Unresolved: agreed, steps 7 to 9  |
+| SR-29 | Low      | Staff-list form shows that an email has a user account (U1) | Accepted risk (D3, 2026-12-09)    |
 | PF-1  | High     | Payment lookups read whole collections                      | Fixed (step 3)                    |
 | PF-2  | Medium   | Paginated lists sorted in memory                            | Fixed (step 3; revised: PF-8)     |
 | PF-3  | Low      | Seat map sorted in memory                                   | Fixed (step 3)                    |
@@ -937,3 +938,35 @@ the two pure uniqueness constraints and the TTL index) is read by the queries it
 checked by `queryPlans.test.js`. Measured gains and costs: PF-1 to PF-4 and the step 5 section of
 `docs/decisions.md` (orders: 15.7 MB of index per 50,000 orders against 10.5 MB before step 3;
 inserts 2% slower).
+
+## Upgrade U1: three roles and gate assignments (2026-12-09)
+
+### SR-29: the staff-list form shows that an email has a user account
+
+- **Severity:** low. **Area:** API, `POST /events/:id/staff` (`staff.service.js`).
+- **Finding:** since U1 any `user` account can be added to an event's staff list by email (D1). An
+  unknown email, an organizer's and an admin's all get the same 404 (`STAFF_NOT_FOUND`), but a
+  user's email is found and added. An organizer can therefore learn that an email has a user
+  account. Before U1 the same 404 also covered buyer accounts; only `staff` accounts were found.
+- **Status:** accepted risk, approved as decision D3 on 2026-12-09. Public sign-up already reveals
+  whether an email is registered (SR-16, accepted), and only approved organizers can use the form,
+  on their own events, within the per-account limits of the API. The alternative, an invitation the
+  user accepts, is a larger feature and was not chosen.
+- **Test:** `organizer.test.js`, "organizer, admin and unknown emails get the same 404; any user
+  account can be assigned".
+
+### Checked while building U1 (no finding)
+
+- **Gate access cannot outlive the assignment or the role.** The gate middleware reads the role
+  and the assignments from the database on every gate request, not from the access token. A
+  removed assignment, a cancelled event, or a promotion to organizer or admin ends gate access on
+  the next request, even if an organizer added an assignment at the same moment as a promotion
+  removed them (`scan.test.js`, "event-specific gate access").
+- **No scan-log rows from accounts without a gate.** Every account can reach `POST /scan` now that
+  gate staff are ordinary `user` accounts. One with no active assignment gets 403 before anything is
+  written (D5). The rate limit runs first, so a flood costs no database reads.
+- **Legacy role names grant nothing new.** A token issued before the migration that says `buyer` or
+  `staff` reads as `user`; any other unknown name matches no role (`roles.test.js`).
+- **Route matrix.** `routeAccess.test.js` now checks four callers (`user`, a user with a gate,
+  `organizer`, `admin`) against every route, in both directions: every excluded caller gets 403,
+  and every listed caller gets past authorization.
