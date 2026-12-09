@@ -227,3 +227,32 @@ describe("graceful shutdown", () => {
     expect(mongoose.connection.readyState).toBe(0);
   });
 });
+
+describe("start-up check for the U1 role migration", () => {
+  /** A pre-U1 account, written straight to the collection (the schema refuses legacy roles). */
+  async function legacyAccount(role) {
+    const db = new MongoClient(uri);
+    cleanups.push(() => db.close());
+    const users = db.db().collection("users");
+    const email = `legacy-${role}-${Date.now()}@example.com`;
+    await users.insertOne({ email, name: "Legacy", role, passwordHash: "x" });
+    cleanups.push(() => users.deleteOne({ email }));
+  }
+
+  it("production refuses to start while accounts have pre-U1 roles, and releases the database", async () => {
+    await legacyAccount("staff");
+    await expect(
+      startApi({ env: envFor({ NODE_ENV: "production" }), razorpay: createRazorpayMock().client }),
+    ).rejects.toThrow(/Refusing to start: 1 account still has a pre-U1 role.*migrate-roles/);
+    expect(mongoose.connection.readyState).toBe(0);
+  });
+
+  it("development starts, with a warning that names the migration", async () => {
+    await legacyAccount("buyer");
+    const warnings = [];
+    const logger = { info() {}, error() {}, warn: (m) => warnings.push(m) };
+    await start({ env: envFor(), razorpay: createRazorpayMock().client, logger });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/1 account still has a pre-U1 role.*--dry-run.*--apply/);
+  });
+});

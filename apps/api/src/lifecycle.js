@@ -12,6 +12,7 @@ import { createOutboxHandlers } from "./modules/outbox/outbox.handlers.js";
 import { createMailer } from "./lib/mailer.js";
 import { productionStartupChecks } from "./lib/demoGuard.js";
 import { startRetentionTask } from "./lib/retention.js";
+import { checkRoleMigration } from "./modules/auth/roleMigration.js";
 
 /**
  * Starts the whole API process: database (indexes built before traffic), production checks, Redis
@@ -26,14 +27,15 @@ import { startRetentionTask } from "./lib/retention.js";
  */
 export async function startApi({ env, razorpay, mailer, logger = defaultLogger }) {
   await connectDb(env.MONGO_URI); // also builds indexes before we accept traffic
-  if (env.NODE_ENV === "production") {
-    try {
-      // Marks this database as production; refuses to start while demo accounts exist in it.
-      await productionStartupChecks();
-    } catch (err) {
-      await disconnectDb();
-      throw err;
-    }
+  const production = env.NODE_ENV === "production";
+  try {
+    // Marks this database as production; refuses to start while demo accounts exist in it.
+    if (production) await productionStartupChecks();
+    // Upgrade U1: refuses to start in production while accounts have pre-U1 roles; warns otherwise.
+    await checkRoleMigration({ production, logger });
+  } catch (err) {
+    await disconnectDb();
+    throw err;
   }
   const redis = env.REDIS_URL ? createRedis(env.REDIS_URL) : null;
   if (redis) await redis.connect();
