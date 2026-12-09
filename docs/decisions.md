@@ -1574,3 +1574,26 @@ the spec.
   - legacy token mapping;
   - migration: the conditional update on the old role; the record; the rollback's
     "changed since" guard; the production start-up refusal.
+
+### P1 to P6 approved (2026-12-09); migration script fix
+
+Approved by number on 2026-12-09: P1 to P6, as proposed above. Marked "changed and agreed" in the
+spec. With the approval, the go-ahead to run the U1 migration's dry run only (not `--apply`) against
+the development database.
+
+**Fix found before that run.** The committed script connected through `connectDb`, the API's
+start-up connection, which builds every index, creates missing collections and drops the indexes
+in `SUPERSEDED_INDEXES`. The "read-only" dry run would therefore have written to the database, and
+`--apply` failed outright on a database without an `orders` collection (the script registers only
+the models it uses, so the index sync met a collection that did not exist). Now every mode connects
+without that sync and with Mongoose's automatic index building and collection creation off; `--apply`
+and `--rollback` create `rolemigrations` first and write only `users` and `rolemigrations`. The API
+still builds its indexes when it starts.
+
+- **Test:** `migrateRolesScript.test.js` (3) runs the real command in a separate process against a
+  database shaped like a pre-U1 one (legacy roles, a superseded index, no `rolemigrations`) and
+  compares every collection, index and document before and after: unchanged by the dry run (with
+  and without `--dry-run`) and by a refused argument; only `users` and `rolemigrations` by
+  `--apply`, and nothing more by a second `--apply`.
+- **Mutation check:** the dry run creating `rolemigrations`, Mongoose's automatic creation and
+  indexing switched back on, and the API's index sync on connect: each caught.

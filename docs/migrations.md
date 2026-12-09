@@ -23,7 +23,7 @@ From `apps/api`, with `MONGO_URI` set (for example through the repository's `.en
 1. **Stop the API** (every instance).
 2. **Back up the database:**
    `mongodump --uri "$MONGO_URI" --out backup-before-u1`
-3. **Dry run** (the default; it only reads):
+3. **Dry run** (the default; it only reads: no index is built or dropped, no collection created):
    `node --env-file-if-exists=../../.env src/scripts/migrate-roles.js --dry-run`
    It prints the accounts per role, how many `buyer` and `staff` accounts would change, staff
    with and without assignments, the number of assignments, pending applications, and records
@@ -31,7 +31,8 @@ From `apps/api`, with `MONGO_URI` set (for example through the repository's `.en
 4. **Apply:**
    `node --env-file-if-exists=../../.env src/scripts/migrate-roles.js --apply`
    It works in batches of 500, one transaction per account (the role change and its record
-   together). Running it again, or two runs at once, changes each account once. An account whose
+   together). It writes only `users` and `rolemigrations`: it builds and drops no index (the API
+   does that when it starts). Running it again, or two runs at once, changes each account once. An account whose
    role an admin changed meanwhile is left alone. It prints the state before and after.
 5. **Verify:** run the dry run again: `willChange` must be `{ "buyer": 0, "staff": 0 }`.
 6. **Start the new API.** In production it refuses to start while any `buyer` or `staff`
