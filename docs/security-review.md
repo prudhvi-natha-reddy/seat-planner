@@ -980,7 +980,7 @@ inserts 2% slower).
   account's cached server data (tickets, orders, and from U2 the profile, organizer and admin
   data) in TanStack Query's cache, where the next account's pages could show it briefly.
 - **Fix:** `resetForAccount` (`apps/web/src/api/cache.js`) drops every cached query except `/me`
-  on login, sign-up and logout, and replaces `/me` in place. Built in U2, pending approval as P7.
+  on login, sign-up and logout, and replaces `/me` in place. Built in U2; agreed 2026-12-10 as P7.
 - **Test:** `apps/web/test/accountCache.test.js` (3, TanStack Query's real client); mutation check:
   keeping the cached queries is caught.
 

@@ -13,6 +13,7 @@ import {
   navFor,
   routePath,
 } from "../src/navigation/navConfig.js";
+import { closeOnLinkClick } from "../src/navigation/menu.js";
 
 const ME = {
   anonymous: null,
@@ -174,5 +175,42 @@ describe("isActive: the current page (aria-current)", () => {
   it.each(cases)("%s -> %s", (pathname, expected) => {
     const active = Object.keys(PAGES).filter((k) => isActive(PAGES[k], pathname));
     expect(active).toEqual(expected ? [expected] : []);
+  });
+});
+
+// Found in the browser check (2026-12-10): tapping the link for the page already open left the
+// mobile menu open, because only a pathname change closed it.
+describe("closeOnLinkClick: a link click inside a menu closes it", () => {
+  /** A stand-in for a clicked element: `closest("a")` finds an enclosing link or not. */
+  const clicked = (inLink) => ({
+    target: { closest: (sel) => (sel === "a" && inLink ? {} : null) },
+  });
+  const run = (event) => {
+    const calls = [];
+    closeOnLinkClick((open) => calls.push(open))(event);
+    return calls;
+  };
+
+  it("closes on a click on (or inside) a link", () => {
+    expect(run(clicked(true))).toEqual([false]);
+  });
+  it("stays open for a click elsewhere in the menu (the account name, a gap)", () => {
+    expect(run(clicked(false))).toEqual([]);
+  });
+  it("ignores a target that is not an element", () => {
+    expect(run({ target: null })).toEqual([]);
+    expect(run({ target: {} })).toEqual([]);
+  });
+
+  const LAYOUT = readFileSync(
+    fileURLToPath(new URL("../src/components/Layout.jsx", import.meta.url)),
+    "utf8",
+  );
+  it.each([
+    ["mobile-menu", "setMenuOpen"],
+    ["profile-menu", "setOpen"],
+  ])("the navbar's #%s closes through it", (id, setter) => {
+    const tag = LAYOUT.match(new RegExp(`<div\\s+id="${id}"[^>]*>`));
+    expect(tag?.[0]).toContain(`onClick={closeOnLinkClick(${setter})}`);
   });
 });

@@ -1649,31 +1649,34 @@ navigation logic is pure functions, tested in the existing style.
 - **e2e scripts** (not run; D33 is still open): `admin.mjs` expects the Dashboard heading after an
   applicant becomes an organizer; `screenshots.mjs` notes that organizers land on the Dashboard.
 
-#### Proposed for approval: choices made while building U2 (P7 to P13)
+#### Choices made while building U2 (P7 to P13): agreed 2026-12-10
 
-None of these is settled by D8 to D11. Each is built and tested, and can be changed or removed.
+None of these was settled by D8 to D11. Each was built and tested, then proposed, and all seven
+were approved by number on 2026-12-10.
 
-- **P7. Query cache cleared on login, sign-up and logout** (audit L4, listed under U2 in the plan).
-  Everything cached except `/me` is dropped when the account changes, so the next account on the
-  same browser never sees the previous one's tickets, profile, organizer or admin data. Public
-  data is fetched again when needed.
-- **P8. Admins get Profile too.** D8 names user and organizer navigation. Log out now lives in the
-  account menu for every signed-in account, next to Profile; an admin's Profile shows name, email
-  and role only (no gate or application section).
-- **P9. Dashboard details.** "Upcoming" includes drafts (so unfinished setup shows) and excludes
-  cancelled and started events; it shows the next 5. Status counts list every status, zeros
-  included.
-- **P10. Organizer URLs.** `/organizer` is now the Dashboard (organizers still land there after
-  logging in); My events moved from `/organizer` to `/organizer/events`; the Analytics picker is
-  `/organizer/analytics`. Per-event pages keep their URLs. "Your events" back links point to
-  `/organizer/events`.
-- **P11. Admin Events list details.** Latest event date first; a status filter (All, draft,
-  published, cancelled) and paging; no search; published titles link to the public event page.
-- **P12. The new index** `events { organizerId, startsAt, _id }` (above). Without it the upcoming
-  list still avoids an in-memory sort, but reads every organizer's upcoming events to find one
-  organizer's.
-- **P13. A U1 leftover in the admin Users tab.** Its notice still said to "make them staff"; it now
-  says gate staff are not a role and organizers add `user` accounts to their events. Text only.
+- **P7. Query cache cleared on login, sign-up and logout** (audit L4, listed under U2 in the plan;
+  agreed 2026-12-10). Everything cached except `/me` is dropped when the account changes, so the
+  next account on the same browser never sees the previous one's tickets, profile, organizer or
+  admin data. Public data is fetched again when needed.
+- **P8. Admins get Profile too** (agreed 2026-12-10). D8 names user and organizer navigation. Log
+  out now lives in the account menu for every signed-in account, next to Profile; an admin's
+  Profile shows name, email and role only (no gate or application section).
+- **P9. Dashboard details** (agreed 2026-12-10). "Upcoming" includes drafts (so unfinished setup
+  shows) and excludes cancelled and started events; it shows the next 5. Status counts list every
+  status, zeros included.
+- **P10. Organizer URLs** (agreed 2026-12-10). `/organizer` is now the Dashboard (organizers still
+  land there after logging in); My events moved from `/organizer` to `/organizer/events`; the
+  Analytics picker is `/organizer/analytics`. Per-event pages keep their URLs. "Your events" back
+  links point to `/organizer/events`.
+- **P11. Admin Events list details** (agreed 2026-12-10). Latest event date first; a status filter
+  (All, draft, published, cancelled) and paging; no search; published titles link to the public
+  event page.
+- **P12. The new index** `events { organizerId, startsAt, _id }` (above; agreed 2026-12-10).
+  Without it the upcoming list still avoids an in-memory sort, but reads every organizer's
+  upcoming events to find one organizer's.
+- **P13. A U1 leftover in the admin Users tab** (agreed 2026-12-10). Its notice still said to "make
+  them staff"; it now says gate staff are not a role and organizers add `user` accounts to their
+  events. Text only.
 
 #### Tests
 
@@ -1697,3 +1700,27 @@ None of these is settled by D8 to D11. Each is built and tested, and can be chan
   - web: gate pages for every user; the My tickets route guarded by another page's rule; the cache
     keeping the previous account's data; per-event analytics marking My events as current;
     Analytics dropped from the organizer navigation; Profile offering organizers a way to apply.
+
+### U2 browser check and follow-up (2026-12-10)
+
+P7 to P13 were approved, and U2 was committed (`d16db70`), on 2026-12-10. Before that, the five
+flows were checked in a real browser (Chromium through Playwright, a throwaway script outside the
+repo) against the in-memory API (`pnpm dev:api:memory`; no real database, `.env` unchanged):
+a user's Profile, gate assignment, scanner link and log out; an organizer's Dashboard, My events,
+Analytics picker and Profile; an admin's Events and Users tabs and Profile; the navbar at desktop
+and phone width for every audience; and switching accounts in one tab without a reload.
+
+- **Results:** no console or page errors; each role sees only its own items, and the pages it
+  cannot open are refused. Switching from a gate user to a new account showed none of the first
+  account's data. With the pre-P7 code put back for the check, the new account's Profile showed the
+  first account's gate event and its scanner link; P7 removes that.
+- **Bug found and fixed:** a link to the page already open (an organizer tapping Dashboard on the
+  Dashboard) left the mobile menu open, because only a pathname change closed it; the desktop
+  account menu did the same for Profile on Profile. `navigation/menu.js` `closeOnLinkClick` now
+  closes either menu on any click on one of its links; Escape, a click outside and navigation still
+  close them as before.
+- **Tests:** `navigation.test.js` +5 (the handler closes on a link, not elsewhere, and ignores a
+  non-element; both menus in `Layout.jsx` use it). Web 129 tests, from 124. Mutation checks: the
+  handler never closing, and either menu not wired to it: each caught.
+- **Repository:** `.vscode/settings.json` (editor settings, committed in `d16db70`) is no longer
+  tracked and `.vscode/` is ignored; the file stays on disk.

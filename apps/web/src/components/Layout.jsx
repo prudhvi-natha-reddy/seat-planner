@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useMe, useAuthMutation } from "../api/hooks.js";
 import { PAGES, isActive, navFor } from "../navigation/navConfig.js";
+import { closeOnLinkClick } from "../navigation/menu.js";
 import { IconClose, IconMenu, Logo } from "./icons.jsx";
 
 /** While `open`: Escape, or a press outside `ref`, closes it. */
@@ -84,6 +85,7 @@ function ProfileMenu({ me, pages, pathname, onLogout, loggingOut }) {
       {open && (
         <div
           id="profile-menu"
+          onClick={closeOnLinkClick(setOpen)}
           className="absolute right-0 z-50 mt-2 flex w-56 animate-rise flex-col gap-1 rounded-xl border-2 border-ink bg-paper-light p-2 shadow-print"
         >
           <NavLinks pages={pages} pathname={pathname} vertical />
@@ -135,7 +137,8 @@ export function Layout() {
   const menuRef = useRef(null);
 
   // A new page starts at the top (React Router keeps the old scroll position otherwise), and the
-  // mobile menu closes on navigation, Escape, or a tap outside it.
+  // mobile menu closes on navigation, Escape, a tap outside it, or a tap on one of its links (even
+  // the current page's, which does not change the pathname).
   useEffect(() => {
     window.scrollTo(0, 0);
     setMenuOpen(false);
@@ -186,6 +189,7 @@ export function Layout() {
         {menuOpen && (
           <div
             id="mobile-menu"
+            onClick={closeOnLinkClick(setMenuOpen)}
             className="flex flex-col gap-2 border-t-2 border-ink bg-paper-light px-4 py-4 animate-rise md:hidden"
           >
             <NavItems
