@@ -197,7 +197,7 @@ export function Analytics() {
 
   return (
     <div>
-      <Link to="/organizer" className="text-sm font-bold underline">
+      <Link to="/organizer/events" className="text-sm font-bold underline">
         ← Your events
       </Link>
       <div className="mt-4 flex flex-wrap items-center gap-3">

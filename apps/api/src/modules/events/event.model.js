@@ -28,5 +28,7 @@ const eventSchema = new mongoose.Schema(
 eventSchema.index({ status: 1, startsAt: 1, _id: 1 });
 // "My events, newest first" for organizers.
 eventSchema.index({ organizerId: 1, createdAt: -1, _id: -1 });
+// Upgrade U2 (D9): the organizer Dashboard's "upcoming", soonest first.
+eventSchema.index({ organizerId: 1, startsAt: 1, _id: 1 });
 
 export const Event = mongoose.model("Event", eventSchema);

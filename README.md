@@ -38,13 +38,19 @@ user accounts to their own events' staff lists. See `docs/roles.md`. A database 
 
 ### Try the gate, analytics and the support desk
 
+Every signed-in account has **Profile** (read-only details, gate access, organizer application)
+and **Log out** in the account menu at the top right (in the menu on phones).
+
 - **Gate:** log in as `staff@demo.test`, open **My gates** → **Open scanner**. (**My gates** appears
   for user accounts on at least one event's staff list.) On a phone the camera
   reads the ticket's QR code (cameras need HTTPS or localhost; over plain HTTP on a LAN use manual
   entry: read the code with any QR reader app and paste the text). First scan: valid; again: already
   used.
-- **Analytics:** log in as `organizer@demo.test`, **My events** → **Sales & analytics**.
-- **Support desk:** log in as `admin@demo.test`, **Admin**: approve organizer applications (users
+- **Organizer:** log in as `organizer@demo.test`: the **Dashboard** sums up your events (status
+  counts, what is coming up, tickets sold, paid revenue); **My events** lists and edits them;
+  **Analytics** → pick an event for its sales by day and per tier.
+- **Support desk:** log in as `admin@demo.test`, **Admin**: see every event under **Events**
+  (read-only, with organizer and sales), approve organizer applications (users
   apply under **Organize**), change roles (user, organizer, admin; making a user an organizer or admin
   removes them from every event's staff list), find any order
   by id, email or Razorpay id, release a stuck hold, refund a whole order, retry a failed refund.

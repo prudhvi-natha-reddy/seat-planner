@@ -250,6 +250,11 @@ export const adminApplicationsQuerySchema = z.object({
   q: search,
   status: z.enum(APPLICATION_STATUSES).optional(),
 });
+/** Upgrade U2 (D10): the read-only admin Events list. No status: every status. */
+export const adminEventsQuerySchema = z.object({
+  ...page,
+  status: z.enum(EVENT_STATUSES).optional(),
+});
 export const adminOrdersQuerySchema = z.object({
   ...page,
   /** An order id, a Razorpay order_/pay_ id, or a buyer's email. */

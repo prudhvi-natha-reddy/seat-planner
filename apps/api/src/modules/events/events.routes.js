@@ -12,7 +12,7 @@ import { authenticate, optionalAuthenticate } from "../../middleware/auth.js";
 import { requireRole } from "../../middleware/requireRole.js";
 import { eventsService } from "./events.service.js";
 import { getSeatSnapshot } from "../seats/seats.service.js";
-import { eventAnalytics } from "../analytics/analytics.service.js";
+import { eventAnalytics, organizerSummary } from "../analytics/analytics.service.js";
 
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
 
@@ -64,6 +64,15 @@ export function createEventsRouter({ env }) {
     wrap(async (req, res) => {
       const { page, limit } = eventListQuerySchema.parse(req.query);
       res.json(await eventsService.listOwn(req.user, { page, limit }));
+    }),
+  );
+
+  // Upgrade U2 (D9): the Dashboard summary, over the caller's own events only.
+  router.get(
+    "/me/organizer/summary",
+    ...organizer,
+    wrap(async (req, res) => {
+      res.json({ summary: await organizerSummary(req.user.id) });
     }),
   );
 

@@ -970,3 +970,28 @@ inserts 2% slower).
 - **Route matrix.** `routeAccess.test.js` now checks four callers (`user`, a user with a gate,
   `organizer`, `admin`) against every route, in both directions: every excluded caller gets 403,
   and every listed caller gets past authorization.
+
+## Upgrade U2: navigation, Profile, Dashboard, admin Events (2026-12-10)
+
+### Fixed: the previous account's cached data stayed in the browser (audit L4)
+
+- **Severity:** low. **Area:** web, `apps/web/src/api/hooks.js` (`useAuthMutation`).
+- **Finding:** logging out, or logging in as someone else in the same tab, left the previous
+  account's cached server data (tickets, orders, and from U2 the profile, organizer and admin
+  data) in TanStack Query's cache, where the next account's pages could show it briefly.
+- **Fix:** `resetForAccount` (`apps/web/src/api/cache.js`) drops every cached query except `/me`
+  on login, sign-up and logout, and replaces `/me` in place. Built in U2, pending approval as P7.
+- **Test:** `apps/web/test/accountCache.test.js` (3, TanStack Query's real client); mutation check:
+  keeping the cached queries is caught.
+
+### Checked while building U2 (no finding)
+
+- **Both new routes are read-only and classified.** `GET /me/organizer/summary` (organizer) reads
+  only the caller's own events: its filters take the organizer id from the session, never from the
+  request. `GET /admin/events` (admin) re-reads the role from the database like every admin route.
+  `routeAccess.test.js` lists both; `dashboard.test.js` checks another organizer's events never
+  count and that an admin demoted a moment ago is refused at once.
+- **Navigation is not the security boundary.** Hiding a link, or a page guard in the browser,
+  changes only what is shown; the API refuses the request regardless. The navigation and the
+  route guards read one access list, so a link never leads to a page that refuses its reader.
+- **Query plans:** every new query reads an index (no collection scan, no in-memory sort).

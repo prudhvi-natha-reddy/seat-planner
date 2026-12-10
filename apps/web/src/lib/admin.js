@@ -1,5 +1,6 @@
 /** Pure helpers for the admin pages (unit-tested). */
 import { LEGACY_ROLE_MAP } from "@ticketing/shared";
+import { formatCents } from "./money.js";
 
 /** "?q=x&page=2" from an object, leaving out empty values (so URLs stay short and readable). */
 export function toQuery(params) {
@@ -66,6 +67,16 @@ const removedFrom = (d) =>
   d.removedAssignments
     ? ` (removed from ${d.removedAssignments} event staff list${d.removedAssignments === 1 ? "" : "s"})`
     : "";
+
+/**
+ * Upgrade U2 (D10): an event's paid sales on the admin Events list, e.g.
+ * "3 tickets · 2 paid orders · ₹4,500" (PAID orders only, as in analytics).
+ */
+export function salesLine({ ticketsSold, orders, revenueCents }) {
+  if (!orders) return "No paid orders";
+  const n = (count, word) => `${count.toLocaleString("en-IN")} ${word}${count === 1 ? "" : "s"}`;
+  return `${n(ticketsSold, "ticket")} · ${n(orders, "paid order")} · ${formatCents(revenueCents)}`;
+}
 
 /** "Page 2 of 5 · 93 results" */
 export const pagerText = ({ page, pages, total }) =>

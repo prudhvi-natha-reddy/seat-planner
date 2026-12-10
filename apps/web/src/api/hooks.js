@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { get, post, del, ApiError, hasSession } from "./client.js";
 import { reconnectSocket } from "./socket.js";
+import { resetForAccount } from "./cache.js";
 import { clockOffset, remainingMs } from "../lib/clock.js";
 import { createSeatJournal, toSeatState } from "../lib/liveSeats.js";
 import { isActive } from "../lib/orderStatus.js";
@@ -35,7 +36,8 @@ export function useAuthMutation(path) {
   return useMutation({
     mutationFn: (body) => post(path, body),
     onSuccess: (data) => {
-      qc.setQueryData(keys.me, data?.user ?? null);
+      // A different account (or none): drop the previous account's cached data (audit L4).
+      resetForAccount(qc, keys.me, data?.user ?? null);
       // Login and sign-up answer with the account only; /me adds what the pages need on top (how
       // many events the account can work the gate for), so read it once more.
       if (data?.user) qc.invalidateQueries({ queryKey: keys.me });

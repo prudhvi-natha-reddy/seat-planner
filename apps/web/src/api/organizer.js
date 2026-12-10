@@ -6,21 +6,30 @@ export const orgKeys = {
   myEvents: ["my-events"],
   staff: (eventId) => ["event-staff", eventId],
   assignments: ["my-assignments"],
+  summary: ["organizer-summary"],
 };
 
 export const useMyEvents = () =>
   useQuery({ queryKey: orgKeys.myEvents, queryFn: () => get("/me/events?limit=50") });
 
+/** Upgrade U2 (D9): the Dashboard numbers, over the organizer's own events. */
+export const useOrganizerSummary = () =>
+  useQuery({
+    queryKey: orgKeys.summary,
+    queryFn: async () => (await get("/me/organizer/summary")).summary,
+  });
+
 export const useMyAssignments = () =>
   useQuery({ queryKey: orgKeys.assignments, queryFn: () => get("/me/assignments") });
 
-/** Everything an organizer edit can change: the event, its seats, and the "my events" list. */
+/** Everything an organizer edit can change: the event, its seats, "my events" and the Dashboard. */
 function useRefresh(eventId) {
   const qc = useQueryClient();
   return (id = eventId) => {
     qc.invalidateQueries({ queryKey: keys.event(id) });
     qc.invalidateQueries({ queryKey: keys.seats(id) });
     qc.invalidateQueries({ queryKey: orgKeys.myEvents });
+    qc.invalidateQueries({ queryKey: orgKeys.summary });
   };
 }
 

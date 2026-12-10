@@ -85,7 +85,8 @@ console.log("admin approved the application (with a reason)");
 await applicant.page.reload();
 await applicant.page.getByRole("button", { name: /go to your organizer account/i }).click();
 await applicant.page.waitForURL(`${BASE}/organizer`);
-await applicant.page.getByRole("heading", { name: "Your events" }).waitFor();
+// Since U2 the organizer home is the Dashboard (D9); the events list moved to /organizer/events.
+await applicant.page.getByRole("heading", { name: "Dashboard" }).waitFor();
 console.log("the applicant switched to their organizer account without logging out");
 
 // --- 2. Change an existing account's role ----------------------------------------------------------

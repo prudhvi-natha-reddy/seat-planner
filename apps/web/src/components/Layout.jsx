@@ -1,63 +1,126 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useMe, useAuthMutation } from "../api/hooks.js";
+import { PAGES, isActive, navFor } from "../navigation/navConfig.js";
 import { IconClose, IconMenu, Logo } from "./icons.jsx";
 
-function NavItems({ me, onLogout, loggingOut, vertical }) {
-  const linkClass = ({ isActive }) =>
-    `btn btn-ghost btn-sm ${isActive ? "underline" : ""} ${vertical ? "justify-start" : ""}`;
+/** While `open`: Escape, or a press outside `ref`, closes it. */
+function useDismiss(open, setOpen, ref) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => e.key === "Escape" && setOpen(false);
+    const onDown = (e) => !ref.current?.contains(e.target) && setOpen(false);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onDown);
+    };
+  }, [open, setOpen, ref]);
+}
+
+/** Links for pages (navigation/navConfig.js); the current one is underlined and aria-current. */
+function NavLinks({ pages, pathname, vertical }) {
+  return pages.map((page) => {
+    const active = isActive(page, pathname);
+    const look =
+      page === PAGES.register
+        ? "btn btn-primary btn-sm"
+        : `btn btn-ghost btn-sm ${active ? "underline" : ""}`;
+    return (
+      <Link
+        key={page.path}
+        to={page.path}
+        aria-current={active ? "page" : undefined}
+        className={`${look} ${vertical ? "justify-start" : ""}`}
+      >
+        {page.label}
+      </Link>
+    );
+  });
+}
+
+function Who({ me }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-ink bg-mustard font-mono text-xs">
+        {me.name.slice(0, 1).toUpperCase()}
+      </span>
+      <span className="max-w-40 truncate">{me.name}</span>
+      <span className="label-caps rounded border border-ink/30 px-1.5 py-0.5">{me.role}</span>
+    </span>
+  );
+}
+
+function LogoutButton({ onLogout, loggingOut, vertical }) {
+  return (
+    <button
+      className={`btn btn-secondary btn-sm ${vertical ? "justify-start" : ""}`}
+      onClick={onLogout}
+      disabled={loggingOut}
+    >
+      {loggingOut ? "Logging out…" : "Log out"}
+    </button>
+  );
+}
+
+/** Desktop: the account button opens a small menu (Profile, Log out). */
+function ProfileMenu({ me, pages, pathname, onLogout, loggingOut }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useDismiss(open, setOpen, ref);
+  useEffect(() => setOpen(false), [pathname]);
+  return (
+    <div ref={ref} className="relative">
+      <button
+        className="btn btn-ghost btn-sm"
+        aria-expanded={open}
+        aria-controls="profile-menu"
+        aria-label={`Account menu for ${me.name}`}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <Who me={me} />
+      </button>
+      {open && (
+        <div
+          id="profile-menu"
+          className="absolute right-0 z-50 mt-2 flex w-56 animate-rise flex-col gap-1 rounded-xl border-2 border-ink bg-paper-light p-2 shadow-print"
+        >
+          <NavLinks pages={pages} pathname={pathname} vertical />
+          <LogoutButton onLogout={onLogout} loggingOut={loggingOut} vertical />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Upgrade U2: the items come from navFor(me) (navigation/navConfig.js), one list for desktop and
+ * mobile. Desktop puts the account pages in a menu; the mobile menu lists everything.
+ */
+function NavItems({ me, pathname, onLogout, loggingOut, vertical }) {
+  const { main, account } = navFor(me);
   return (
     <>
-      <NavLink to="/" end className={linkClass}>
-        Shows
-      </NavLink>
-      {me?.role === "user" && (
+      <NavLinks pages={main} pathname={pathname} vertical={vertical} />
+      {!me && <NavLinks pages={account} pathname={pathname} vertical={vertical} />}
+      {me && vertical && (
         <>
-          <NavLink to="/tickets" className={linkClass}>
-            My tickets
-          </NavLink>
-          <NavLink to="/apply" className={linkClass}>
-            Organize
-          </NavLink>
-        </>
-      )}
-      {me?.role === "organizer" && (
-        <NavLink to="/organizer" className={linkClass}>
-          My events
-        </NavLink>
-      )}
-      {me?.role === "admin" && (
-        <NavLink to="/admin" className={linkClass}>
-          Admin
-        </NavLink>
-      )}
-      {me?.role === "user" && me.gate?.events > 0 && (
-        <NavLink to="/staff" className={linkClass}>
-          My gates
-        </NavLink>
-      )}
-      {me ? (
-        <>
-          <span className="flex items-center gap-2 px-2 text-sm font-semibold">
-            <span className="grid h-8 w-8 place-items-center rounded-full border-2 border-ink bg-mustard font-mono text-xs">
-              {me.name.slice(0, 1).toUpperCase()}
-            </span>
-            <span className="max-w-40 truncate">{me.name}</span>
-            <span className="label-caps rounded border border-ink/30 px-1.5 py-0.5">{me.role}</span>
+          <span className="mt-2 border-t-2 border-ink/10 px-2 pt-3">
+            <Who me={me} />
           </span>
-          <button className="btn btn-secondary btn-sm" onClick={onLogout} disabled={loggingOut}>
-            {loggingOut ? "Logging out…" : "Log out"}
-          </button>
+          <NavLinks pages={account} pathname={pathname} vertical />
+          <LogoutButton onLogout={onLogout} loggingOut={loggingOut} vertical />
         </>
-      ) : (
-        <>
-          <NavLink to="/login" className={linkClass}>
-            Log in
-          </NavLink>
-          <Link to="/register" className="btn btn-primary btn-sm">
-            Sign up
-          </Link>
-        </>
+      )}
+      {me && !vertical && (
+        <ProfileMenu
+          me={me}
+          pages={account}
+          pathname={pathname}
+          onLogout={onLogout}
+          loggingOut={loggingOut}
+        />
       )}
     </>
   );
@@ -77,17 +140,7 @@ export function Layout() {
     window.scrollTo(0, 0);
     setMenuOpen(false);
   }, [pathname]);
-  useEffect(() => {
-    if (!menuOpen) return undefined;
-    const onKey = (e) => e.key === "Escape" && setMenuOpen(false);
-    const onDown = (e) => !menuRef.current?.contains(e.target) && setMenuOpen(false);
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onDown);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onDown);
-    };
-  }, [menuOpen]);
+  useDismiss(menuOpen, setMenuOpen, menuRef);
 
   const onLogout = () => logout.mutate(undefined, { onSuccess: () => nav("/") });
 
@@ -113,7 +166,12 @@ export function Layout() {
             </span>
           </Link>
           <div className="hidden items-center gap-1 md:flex">
-            <NavItems me={me} onLogout={onLogout} loggingOut={logout.isPending} />
+            <NavItems
+              me={me}
+              pathname={pathname}
+              onLogout={onLogout}
+              loggingOut={logout.isPending}
+            />
           </div>
           <button
             className="btn btn-secondary btn-icon md:hidden"
@@ -130,7 +188,13 @@ export function Layout() {
             id="mobile-menu"
             className="flex flex-col gap-2 border-t-2 border-ink bg-paper-light px-4 py-4 animate-rise md:hidden"
           >
-            <NavItems me={me} onLogout={onLogout} loggingOut={logout.isPending} vertical />
+            <NavItems
+              me={me}
+              pathname={pathname}
+              onLogout={onLogout}
+              loggingOut={logout.isPending}
+              vertical
+            />
           </div>
         )}
       </header>

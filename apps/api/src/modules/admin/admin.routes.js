@@ -4,6 +4,7 @@ import {
   adminApplicationsQuerySchema,
   adminOrdersQuerySchema,
   adminAuditQuerySchema,
+  adminEventsQuerySchema,
   roleChangeSchema,
   adminActionSchema,
   adminRefundRetrySchema,
@@ -20,7 +21,7 @@ import {
   adminRefundOrder,
   adminRetryRefund,
 } from "./orders.service.js";
-import { platformStats, listAudit } from "./adminViews.service.js";
+import { platformStats, listAudit, listEvents } from "./adminViews.service.js";
 
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
 
@@ -100,6 +101,12 @@ export function createAdminRouter({ env }) {
     wrap(async (req, res) =>
       res.json({ order: await adminRetryRefund(req.admin, req.params.id, req.body) }),
     ),
+  );
+
+  // Upgrade U2 (D10): read-only. Moderation waits for the event-lifecycle policies.
+  router.get(
+    "/admin/events",
+    wrap(async (req, res) => res.json(await listEvents(adminEventsQuerySchema.parse(req.query)))),
   );
 
   router.get(

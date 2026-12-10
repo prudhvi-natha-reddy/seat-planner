@@ -48,7 +48,10 @@ export function EventEditor() {
 
   return (
     <div>
-      <Link to="/organizer" className="label-caps inline-flex items-center gap-1.5 hover:text-ink">
+      <Link
+        to="/organizer/events"
+        className="label-caps inline-flex items-center gap-1.5 hover:text-ink"
+      >
         <IconArrowLeft size={14} /> Your events
       </Link>
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">

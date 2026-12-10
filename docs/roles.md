@@ -1,7 +1,7 @@
 # Roles and permissions
 
-Current as of Upgrade U1 (2026-12-09). Decisions D1 to D7 and D12 were approved on that date; see
-`docs/decisions.md`, "Upgrade U1".
+Current as of Upgrade U2 (2026-12-10). Decisions D1 to D7 and D12 were approved on 2026-12-09 (U1)
+and D8 to D11 on 2026-12-10 (U2); see `docs/decisions.md`.
 
 ## Built
 
@@ -46,10 +46,30 @@ Shared definition: `ROLES` in `packages/shared/src/index.js`.
 | `GET /me/assignments`                                     |           | yes (empty) | yes                   |                    |                                   |
 | `POST /scan`, `GET /me/scans`                             |           |             | yes (assigned events) |                    |                                   |
 | Event editor, staff list, publish, analytics (own events) |           |             |                       | yes                |                                   |
+| Dashboard summary, `GET /me/organizer/summary` (U2)       |           |             |                       | yes (own events)   |                                   |
 | `/admin/*`                                                |           |             |                       |                    | yes (role read from the database) |
 
 Enforced by `apps/api/test/routeAccess.test.js`: every route is classified, every excluded caller
-gets 403, and every listed caller gets past authorization.
+gets 403, and every listed caller gets past authorization. `/admin/*` includes the read-only events
+list, `GET /admin/events` (U2, D10).
+
+### Navigation (U2)
+
+What each reader sees (`apps/web/src/navigation/navConfig.js`). A link appears only for a page that
+exists and admits that reader: the web app guards each linked route with the same entry
+(`apps/web/test/navigation.test.js`). The API checks every request regardless.
+
+| Reader             | Main links                                      | Account menu     |
+| ------------------ | ----------------------------------------------- | ---------------- |
+| Anonymous          | Shows                                           | Log in, Sign up  |
+| `user`             | Shows, My tickets, Organize                     | Profile, Log out |
+| `user` with a gate | Shows, My tickets, Organize, My gates           | Profile, Log out |
+| `organizer`        | Shows, Dashboard, My events, Analytics          | Profile, Log out |
+| `admin`            | Shows, Admin (support desk, with an Events tab) | Profile, Log out |
+
+An account with a pre-U1 role (not migrated) sees only Shows and Profile. Profile is read-only:
+name, email, role, gate assignments (user accounts), organizer application (user and organizer
+accounts), and Log out.
 
 ### Legacy role names
 
@@ -72,7 +92,5 @@ Before U1 the roles were `buyer`, `organizer`, `staff`, `admin`. `buyer` and `st
 
 ## Planned (not built)
 
-- Role-specific navigation, profile page, organizer dashboard, admin events list (U2; decisions D8
-  to D11 not yet approved).
 - A scan time window around the event, and event cancellation itself (U7). Today nothing sets an
   event to `cancelled`, so the D2 rule only takes effect once cancellation exists.

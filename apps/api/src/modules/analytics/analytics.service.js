@@ -1,4 +1,6 @@
-import { ANALYTICS_TIMEZONE } from "@ticketing/shared";
+import mongoose from "mongoose";
+import { ANALYTICS_TIMEZONE, EVENT_STATUSES } from "@ticketing/shared";
+import { Event } from "../events/event.model.js";
 import { Order } from "../orders/order.model.js";
 import { Ticket } from "../tickets/ticket.model.js";
 import { SeatHold } from "../holds/seatHold.model.js";
@@ -121,5 +123,90 @@ export async function eventAnalytics(event, now = new Date()) {
     },
     salesByDay,
     sections: bySection,
+  };
+}
+
+/**
+ * Paid sales per event, by the money rule above (orders in status PAID only; tickets are the items
+ * of those orders; revenue is what was captured and kept). Reads the `{ eventId, status }` index.
+ * @param {Array<import("mongoose").Types.ObjectId>} eventIds
+ * @returns {Promise<Map<string, { orders: number, ticketsSold: number, revenueCents: number }>>}
+ */
+export async function paidSalesByEvent(eventIds) {
+  if (!eventIds.length) return new Map();
+  const rows = await Order.aggregate([
+    { $match: { eventId: { $in: eventIds }, status: "PAID" } },
+    {
+      $group: {
+        _id: "$eventId",
+        orders: { $sum: 1 },
+        tickets: { $sum: { $size: "$items" } },
+        revenueCents: { $sum: "$payment.amountCents" },
+      },
+    },
+  ]);
+  return new Map(
+    rows.map((r) => [
+      String(r._id),
+      { orders: r.orders, ticketsSold: r.tickets, revenueCents: r.revenueCents },
+    ]),
+  );
+}
+
+const NO_SALES = Object.freeze({ orders: 0, ticketsSold: 0, revenueCents: 0 });
+export const UPCOMING_LIMIT = 5;
+
+/**
+ * Upgrade U2 (D9): the organizer Dashboard, over the organizer's own events only.
+ *  - eventsByStatus: every status, zeros included;
+ *  - upcoming: the next events that have not started and are not cancelled (drafts included, so
+ *    unfinished setup shows), soonest first, each with its own paid sales;
+ *  - sales: paid orders, tickets sold and revenue across all of them, by the same rule as the
+ *    per-event analytics (so the Dashboard total equals the sum of each event's analytics).
+ */
+export async function organizerSummary(organizerId, now = new Date()) {
+  const organizer = new mongoose.Types.ObjectId(String(organizerId));
+  const [statusRows, upcoming, eventIds] = await Promise.all([
+    // Reads the { organizerId, createdAt, _id } index's organizerId prefix.
+    Event.aggregate([
+      { $match: { organizerId: organizer } },
+      { $group: { _id: "$status", n: { $sum: 1 } } },
+    ]),
+    // { organizerId, startsAt, _id } gives this order directly (no in-memory sort).
+    Event.find(
+      {
+        organizerId: organizer,
+        startsAt: { $gte: now },
+        status: { $in: EVENT_STATUSES.filter((s) => s !== "cancelled") },
+      },
+      { title: 1, venue: 1, startsAt: 1, status: 1 },
+    )
+      .sort({ startsAt: 1, _id: 1 })
+      .limit(UPCOMING_LIMIT)
+      .lean(),
+    Event.distinct("_id", { organizerId: organizer }),
+  ]);
+  const sales = await paidSalesByEvent(eventIds);
+  const counts = new Map(statusRows.map((r) => [r._id, r.n]));
+  const eventsByStatus = Object.fromEntries(EVENT_STATUSES.map((s) => [s, counts.get(s) ?? 0]));
+  const total = (key) => [...sales.values()].reduce((n, s) => n + s[key], 0);
+  return {
+    eventsByStatus,
+    totalEvents: eventIds.length,
+    upcoming: upcoming.map((e) => ({
+      _id: String(e._id),
+      title: e.title,
+      venue: e.venue,
+      startsAt: e.startsAt,
+      status: e.status,
+      ...(sales.get(String(e._id)) ?? NO_SALES),
+    })),
+    sales: {
+      orders: total("orders"),
+      ticketsSold: total("ticketsSold"),
+      revenueCents: total("revenueCents"),
+    },
+    currency: "INR",
+    generatedAt: now,
   };
 }

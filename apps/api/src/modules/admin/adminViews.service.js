@@ -7,6 +7,7 @@ import { OrganizerApplication } from "../applications/organizerApplication.model
 import { paginate } from "../../lib/paginate.js";
 import { AuditLog } from "./auditLog.model.js";
 import { refundStateFilter } from "./orders.service.js";
+import { paidSalesByEvent } from "../analytics/analytics.service.js";
 
 /**
  * How many documents have each value of `field`, values with none left out. One count per known
@@ -81,5 +82,58 @@ export async function listAudit({ action, actorId, targetType, targetId, from, t
           }
         : { _id: String(a.actorId), name: "Deleted account", email: "" },
     })),
+  };
+}
+
+/**
+ * Upgrade U2 (D10): every event on the platform, read-only, latest date first, with its organizer
+ * and paid sales (the analytics money rule). No moderation actions: those wait for the approved
+ * event-lifecycle policies.
+ *
+ * "All statuses" is an `$in` over every status rather than no filter: MongoDB then reads the
+ * `{ status, startsAt, _id }` index once per status and merges the ranges in date order, so the
+ * page never needs an in-memory sort.
+ */
+export async function listEvents({ status, page, limit }) {
+  const result = await paginate(
+    Event,
+    { status: status ?? { $in: EVENT_STATUSES } },
+    {
+      page,
+      limit,
+      sort: { startsAt: -1, _id: -1 },
+      projection: { title: 1, venue: 1, status: 1, startsAt: 1, organizerId: 1, createdAt: 1 },
+    },
+  );
+  const [organizers, sales] = await Promise.all([
+    User.find(
+      { _id: { $in: [...new Set(result.items.map((e) => String(e.organizerId)))] } },
+      { name: 1, email: 1 },
+    ).lean(),
+    paidSalesByEvent(result.items.map((e) => e._id)),
+  ]);
+  const byId = new Map(organizers.map((u) => [String(u._id), u]));
+  return {
+    ...result,
+    items: result.items.map((e) => {
+      const organizer = byId.get(String(e.organizerId));
+      const s = sales.get(String(e._id));
+      return {
+        _id: String(e._id),
+        title: e.title,
+        venue: e.venue,
+        status: e.status,
+        startsAt: e.startsAt,
+        createdAt: e.createdAt,
+        organizer: organizer
+          ? { _id: String(organizer._id), name: organizer.name, email: organizer.email }
+          : null,
+        sales: {
+          orders: s?.orders ?? 0,
+          ticketsSold: s?.ticketsSold ?? 0,
+          revenueCents: s?.revenueCents ?? 0,
+        },
+      };
+    }),
   };
 }

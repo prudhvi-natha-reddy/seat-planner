@@ -186,6 +186,18 @@ describe("index design (agreed clarifications 7 and 9)", () => {
     ).toBe(true);
   });
 
+  it("the organizer Dashboard's upcoming events read only that organizer's events (Upgrade U2, D9)", () => {
+    // Without { organizerId, startsAt, _id } MongoDB can still avoid an in-memory sort by merging
+    // the public { status, startsAt, _id } ranges, but it then reads every organizer's upcoming
+    // events to find this one's. So the check names the index.
+    const upcoming = plans.filter(
+      (p) =>
+        p.q.collection === "events" && "organizerId" in (p.q.filter ?? {}) && p.q.sort?.startsAt,
+    );
+    expect(upcoming.length).toBeGreaterThan(0);
+    for (const p of upcoming) expect(p.indexNames).toEqual(["organizerId_1_startsAt_1__id_1"]);
+  });
+
   it("the payment lookups read their own partial index, by name", () => {
     const via = (collection, name, test) =>
       usedBy(collection, name).some((p) => test(p.q.filter ?? {}));
@@ -250,6 +262,7 @@ async function everyFlow() {
   await api("get", `/events/${ev.eventId}/staff`, org.headers);
   await api("get", "/me/events", org.headers);
   await api("get", `/events/${ev.eventId}/analytics`, org.headers);
+  await api("get", "/me/organizer/summary", org.headers); // Upgrade U2 (D9)
 
   // Public browsing.
   await api("get", "/events");
@@ -350,6 +363,9 @@ async function everyFlow() {
     `/admin/orders/${h2.body.order._id}`,
     "/admin/audit",
     "/admin/audit?action=ROLE_CHANGED",
+    "/admin/events", // Upgrade U2 (D10): every status, latest date first
+    "/admin/events?status=published",
+    "/admin/events?page=2&limit=1",
   ]) {
     await api("get", path, admin.headers);
   }

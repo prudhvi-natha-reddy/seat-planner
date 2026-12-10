@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import {
   APPLICATION_STATUSES,
   AUDIT_ACTIONS,
+  EVENT_STATUSES,
   ORDER_STATUSES,
   REFUND_STATUSES,
   ROLES,
@@ -15,7 +16,7 @@ import {
 } from "../../api/admin.js";
 import { useMe } from "../../api/hooks.js";
 import { ReasonAction } from "../../components/ReasonAction.jsx";
-import { Empty, ErrorBox, Notice, Skeleton } from "../../components/ui.jsx";
+import { Empty, ErrorBox, Notice, Skeleton, StatusBadge } from "../../components/ui.jsx";
 import { formatCents } from "../../lib/money.js";
 import {
   ACTION_LABELS,
@@ -23,12 +24,14 @@ import {
   describeAudit,
   pagerText,
   roleChangeWarning,
+  salesLine,
 } from "../../lib/admin.js";
 
 const TABS = [
   ["overview", "Overview"],
   ["applications", "Applications"],
   ["users", "Users"],
+  ["events", "Events"],
   ["orders", "Orders"],
   ["audit", "Audit log"],
 ];
@@ -272,8 +275,8 @@ function Users({ params, set }) {
   return (
     <>
       <Notice tone="info">
-        Staff are existing accounts: ask the person to sign up, then find them here and make them
-        staff. A new role reaches their session within 15 minutes.
+        Gate staff are not a role: an organizer adds a `user` account to their event by email. A new
+        role reaches the person&apos;s session within 15 minutes.
       </Notice>
       <div className="mt-4">
         <Filters
@@ -295,6 +298,61 @@ function Users({ params, set }) {
                 </p>
               </div>
               <RoleChanger key={`${u._id}-${u.role}`} user={u} isMe={me?.id === u._id} />
+            </li>
+          ))}
+        </ul>
+      </ListState>
+      <Pager data={query.data} set={set} />
+    </>
+  );
+}
+
+/** Upgrade U2 (D10): every event, read-only, latest date first, with organizer and paid sales. */
+function Events({ params, set }) {
+  const status = params.get("status") ?? "";
+  const query = useAdminList("events", { status, page: params.get("page") });
+  return (
+    <>
+      <p className="max-w-2xl text-sm text-ink-soft">
+        Every event on the platform, latest date first. Read-only. Sales count paid orders only:
+        refunded orders are left out.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2 text-sm">
+        <span className="font-bold">Status:</span>
+        {["", ...EVENT_STATUSES].map((s) => (
+          <button
+            key={s || "all"}
+            className={`chip ${status === s ? "bg-ink text-paper" : ""}`}
+            aria-pressed={status === s}
+            onClick={() => set({ status: s, page: "" })}
+          >
+            {s || "All"}
+          </button>
+        ))}
+      </div>
+      <ListState query={query} empty="No events match.">
+        <ul className="divide-y-2 divide-ink/10 rounded-xl border-2 border-ink bg-paper-light">
+          {query.data?.items.map((e) => (
+            <li key={e._id} className="flex flex-wrap items-start justify-between gap-3 p-3">
+              <div className="min-w-0">
+                <p className="flex flex-wrap items-center gap-2">
+                  {e.status === "published" ? (
+                    <Link to={`/events/${e._id}`} className="font-bold underline">
+                      {e.title}
+                    </Link>
+                  ) : (
+                    <span className="font-bold">{e.title}</span>
+                  )}
+                  <StatusBadge status={e.status} />
+                </p>
+                <p className="text-sm text-ink-soft">
+                  {e.venue} · {when(e.startsAt)}
+                </p>
+                <p className="truncate text-sm text-ink-soft">
+                  {e.organizer ? `${e.organizer.name} · ${e.organizer.email}` : "Deleted account"}
+                </p>
+              </div>
+              <span className="text-right font-mono text-sm">{salesLine(e.sales)}</span>
             </li>
           ))}
         </ul>
@@ -468,6 +526,7 @@ export function AdminPage() {
     overview: Overview,
     applications: Applications,
     users: Users,
+    events: Events,
     orders: Orders,
     audit: Audit,
   }[tab];

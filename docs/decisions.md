@@ -1597,3 +1597,103 @@ still builds its indexes when it starts.
   `--apply`, and nothing more by a second `--apply`.
 - **Mutation check:** the dry run creating `rolemigrations`, Mongoose's automatic creation and
   indexing switched back on, and the API's index sync on connect: each caught.
+
+## Upgrade U2: role-based navigation (2026-12-10)
+
+### Approved 2026-12-10: D8 to D11
+
+Approved by number on 2026-12-10, after the U1 review (a fresh database with no legacy accounts;
+the role migration is not applied and need not be):
+
+- **D8. Profile** (read-only): name, email, role, gate assignments, organizer application status,
+  and log out.
+- **D9. Organizer Dashboard**: event status counts, upcoming events, tickets sold and paid revenue.
+  My Events and the per-event analytics are kept as they are.
+- **D10. Admin Events**: a read-only list of every event, all statuses, with its organizer and
+  sales counts. No moderation actions (they wait for the event-lifecycle policies).
+- **D11. No placeholder links**: a navigation item appears only once its page exists.
+
+D32 (component-test libraries) is not approved, so no rendering tests and no new dependencies: the
+navigation logic is pure functions, tested in the existing style.
+
+### U2 build (2026-12-10)
+
+- **API, two read routes.**
+  - `GET /me/organizer/summary` (organizer): `eventsByStatus` (every status, zeros included),
+    `totalEvents`, `upcoming` (the next 5 events not started and not cancelled, drafts included,
+    soonest first, each with its own paid sales) and `sales` (paid orders, tickets sold, revenue)
+    over the caller's own events only. Money follows the per-event analytics rule through one
+    shared helper, `paidSalesByEvent` (orders in status PAID; refunded orders excluded), so the
+    Dashboard total equals the sum of the events' analytics (tested).
+  - `GET /admin/events?status=&page=&limit=` (admin, role re-read from the database as on every
+    admin route): every event, latest date first, with organizer name and email (null if the
+    account is gone) and paid sales.
+  - One new index, `events { organizerId: 1, startsAt: 1, _id: 1 }`, for the Dashboard's upcoming
+    list. Built by the API at its next start like every other index; no data is changed.
+  - Query plans: every new query reads an index, with no collection scan and no in-memory sort.
+    The admin list's "every status" is an `$in` over the statuses, which MongoDB answers by merging
+    the `{ status, startsAt, _id }` ranges in date order (`SORT_MERGE`).
+- **Web.**
+  - `navigation/navConfig.js` (pure): `PAGES`, the one list of pages the navigation links to, each
+    with its access rule; `navFor(me)` for anonymous, user, user with a gate, organizer and admin;
+    `isActive` for `aria-current="page"`. `App.jsx` guards those routes with the same entries.
+  - The existing navbar (`Layout.jsx`) is extended, not replaced: its items come from `navFor`;
+    on desktop the account button opens a menu with Profile and Log out; the mobile menu lists
+    everything.
+  - New pages: Profile (`/profile`), organizer Dashboard (`/organizer`), Analytics picker
+    (`/organizer/analytics`, opens the existing per-event page); My events moved to
+    `/organizer/events`; an Events tab on the admin support desk.
+  - Navigation per audience: anonymous: Shows, Log in, Sign up. User: Shows, My tickets, Organize
+    (+ My gates with a gate). Organizer: Shows, Dashboard, My events, Analytics. Admin: Shows,
+    Admin. Every signed-in account: Profile and Log out in the account menu.
+- **e2e scripts** (not run; D33 is still open): `admin.mjs` expects the Dashboard heading after an
+  applicant becomes an organizer; `screenshots.mjs` notes that organizers land on the Dashboard.
+
+#### Proposed for approval: choices made while building U2 (P7 to P13)
+
+None of these is settled by D8 to D11. Each is built and tested, and can be changed or removed.
+
+- **P7. Query cache cleared on login, sign-up and logout** (audit L4, listed under U2 in the plan).
+  Everything cached except `/me` is dropped when the account changes, so the next account on the
+  same browser never sees the previous one's tickets, profile, organizer or admin data. Public
+  data is fetched again when needed.
+- **P8. Admins get Profile too.** D8 names user and organizer navigation. Log out now lives in the
+  account menu for every signed-in account, next to Profile; an admin's Profile shows name, email
+  and role only (no gate or application section).
+- **P9. Dashboard details.** "Upcoming" includes drafts (so unfinished setup shows) and excludes
+  cancelled and started events; it shows the next 5. Status counts list every status, zeros
+  included.
+- **P10. Organizer URLs.** `/organizer` is now the Dashboard (organizers still land there after
+  logging in); My events moved from `/organizer` to `/organizer/events`; the Analytics picker is
+  `/organizer/analytics`. Per-event pages keep their URLs. "Your events" back links point to
+  `/organizer/events`.
+- **P11. Admin Events list details.** Latest event date first; a status filter (All, draft,
+  published, cancelled) and paging; no search; published titles link to the public event page.
+- **P12. The new index** `events { organizerId, startsAt, _id }` (above). Without it the upcoming
+  list still avoids an in-memory sort, but reads every organizer's upcoming events to find one
+  organizer's.
+- **P13. A U1 leftover in the admin Users tab.** Its notice still said to "make them staff"; it now
+  says gate staff are not a role and organizers add `user` accounts to their events. Text only.
+
+#### Tests
+
+- **New:** `dashboard.test.js` (9, API): the summary equals the sum of each event's existing
+  analytics and never includes another organizer's events; upcoming rules, order and cap; an
+  organizer with no events; the admin list (every status and organizer, order, sales checked
+  against analytics, status filter, paging without gaps or repeats, a deleted organizer, a refused
+  status, nothing written); access (organizers only; admins only, with a just-demoted admin
+  refused at once). Web: `navigation.test.js` (27: the items for every audience; every item opens
+  for its audience; every item has exactly one route in `App.jsx`, guarded by that page's own
+  access entry; who may open what; `aria-current` for 20 locations), `accountCache.test.js` (3,
+  with TanStack Query's real client), `profile.test.js` (4), `admin.test.js` (+1, the sales line).
+- **Extended:** `routeAccess.test.js` classifies both routes (96 "excluded caller gets 403" checks,
+  90 before); `queryPlans.test.js` runs both through the planner and names the Dashboard's index.
+- **Totals:** 542 tests (418 API, 124 web), from 497 (408 API, 89 web). None removed. Lint clean.
+- **Mutation checks:** 12 safeguards broken in turn, all caught, each file restored and compared
+  byte for byte:
+  - API: sales counting non-PAID orders; the summary not limited to the organizer; cancelled
+    events in "upcoming"; the admin list limited to published; the new index removed; the summary
+    route open to every role;
+  - web: gate pages for every user; the My tickets route guarded by another page's rule; the cache
+    keeping the previous account's data; per-event analytics marking My events as current;
+    Analytics dropped from the organizer navigation; Profile offering organizers a way to apply.

@@ -6,6 +6,7 @@ import {
   reasonError,
   roleLabel,
   roleChangeWarning,
+  salesLine,
   ACTION_LABELS,
 } from "../src/lib/admin.js";
 import { AUDIT_ACTIONS } from "@ticketing/shared";
@@ -86,5 +87,20 @@ describe("roles in the admin pages (Upgrade U1)", () => {
     expect(both).toMatch(/staff list/);
     expect(both).toMatch(/Admins can change anyone's role/);
     expect(roleChangeWarning("organizer", "admin")).not.toMatch(/staff list/);
+  });
+});
+
+describe("admin Events list (Upgrade U2, D10)", () => {
+  it("states an event's paid sales, or that it has none", () => {
+    expect(salesLine({ ticketsSold: 3, orders: 2, revenueCents: 450000 })).toBe(
+      "3 tickets · 2 paid orders · ₹4,500",
+    );
+    expect(salesLine({ ticketsSold: 1, orders: 1, revenueCents: 150000 })).toBe(
+      "1 ticket · 1 paid order · ₹1,500",
+    );
+    expect(salesLine({ ticketsSold: 1200, orders: 1000, revenueCents: 0 })).toMatch(
+      /^1,200 tickets · 1,000 paid orders/,
+    );
+    expect(salesLine({ ticketsSold: 0, orders: 0, revenueCents: 0 })).toBe("No paid orders");
   });
 });

@@ -34,6 +34,7 @@ const POLICY = {
   [`GET ${P}/events/:id/seats`]: "public",
   [`GET ${P}/events/:id/analytics`]: ["organizer"],
   [`GET ${P}/me/events`]: ["organizer"],
+  [`GET ${P}/me/organizer/summary`]: ["organizer"], // Upgrade U2 (D9)
   [`POST ${P}/events`]: ["organizer"],
   [`PATCH ${P}/events/:id`]: ["organizer"],
   [`POST ${P}/events/:id/sections`]: ["organizer"],
@@ -68,6 +69,7 @@ const POLICY = {
   [`POST ${P}/admin/orders/:id/refund`]: ["admin"],
   [`POST ${P}/admin/orders/:id/refund/retry`]: ["admin"],
   [`GET ${P}/admin/audit`]: ["admin"],
+  [`GET ${P}/admin/events`]: ["admin"], // Upgrade U2 (D10)
 };
 
 /** "/^\/api\/v1\/?(?=\/|$)/i" -> "/api/v1" (how Express 4 stores a router's mount path). */
@@ -151,13 +153,13 @@ describe("role authorization", () => {
         checked += 1;
       }
     }
-    // The loop really ran: every role-limited route against each caller it excludes (90 since U1,
-    // 96 before: `user` and `gate` share the user routes; the positive check below is new).
+    // The loop really ran: every role-limited route against each caller it excludes (96 since U2's
+    // two read routes; 90 at U1, where `user` and `gate` began sharing the user routes).
     const expected = protectedRoutes
       .filter(([, rule]) => rule !== "any")
       .reduce((n, [, rule]) => n + SUBJECTS.length - rule.length, 0);
     expect(checked).toBe(expected);
-    expect(checked).toBeGreaterThanOrEqual(90);
+    expect(checked).toBeGreaterThanOrEqual(96);
   });
 
   it("every protected route lets in each caller it lists (whatever the answer, never 401 or 403)", async () => {

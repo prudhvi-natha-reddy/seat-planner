@@ -126,6 +126,7 @@ async function buyerFlow(device) {
 async function organizerFlow(device) {
   const { context, page, shot } = await openPage(device);
   await logIn(page, "organizer@demo.test");
+  // Since U2 organizers land on the Dashboard (D9); its upcoming demo event links to the editor.
   await page.waitForURL(`${BASE}/organizer`);
   await page.locator("a[href^='/organizer/events/']").first().waitFor();
   await shot("9-organizer-home", true);
